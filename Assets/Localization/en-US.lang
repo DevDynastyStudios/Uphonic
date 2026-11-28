@@ -316,6 +316,7 @@
 	"settings.audio.devices": "Devices",
 	"settings.audio.exclusive_mode": "Exclusive Mode",
 	"settings.audio.input_device": "Input Device",
+	"settings.audio.input_mode": "Input Mode",
 	"settings.audio.input_channel": "Input Channel",
 	"settings.audio.monitor_volume": "Monitor Volume",
 	"settings.audio.monitoring": "Monitoring",

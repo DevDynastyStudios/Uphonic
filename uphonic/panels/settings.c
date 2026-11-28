@@ -132,6 +132,9 @@ static const char *const uph_settings_buffer_size_labels[] = { "64 samples", "12
 static const uint32_t uph_settings_channel_counts[] = { 1, 2 };
 static const char *const uph_settings_channel_labels[] = { "1 (Mono)", "2 (Stereo)" };
 
+static const uint32_t uph_settings_input_modes[] = { 1, 2 };
+static const char *const uph_settings_input_mode_labels[] = { "Mono", "Stereo" };
+
 static const uint32_t uph_settings_input_channels[] = { 0, 1 };
 static const char *const uph_settings_input_channel_labels[] = { "1", "2" };
 
@@ -163,6 +166,7 @@ void uph_settings_set_defaults(void)
 	settings->audio.sample_rate = 48000;
 	settings->audio.buffer_size = 512;
 	settings->audio.channels = 2;
+	settings->audio.input_channels = 1;
 	settings->audio.input_channel = 0;
 	settings->audio.monitor_volume_db = 0.0f;
 	settings->audio.exclusive_mode = false;
@@ -232,6 +236,7 @@ void uph_settings_sanitize(void)
 	settings->audio.sample_rate = uph_settings_nearest(settings->audio.sample_rate, uph_settings_sample_rates, UPH_SETTINGS_COUNT(uph_settings_sample_rates));
 	settings->audio.buffer_size = uph_settings_nearest(settings->audio.buffer_size, uph_settings_buffer_sizes, UPH_SETTINGS_COUNT(uph_settings_buffer_sizes));
 	settings->audio.channels = uph_settings_nearest(settings->audio.channels, uph_settings_channel_counts, UPH_SETTINGS_COUNT(uph_settings_channel_counts));
+	settings->audio.input_channels = uph_settings_nearest(settings->audio.input_channels, uph_settings_input_modes, UPH_SETTINGS_COUNT(uph_settings_input_modes));
 	settings->audio.input_channel = NAUI_MIN(settings->audio.input_channel, 1u);
 	settings->audio.monitor_volume_db = NAUI_CLAMP(settings->audio.monitor_volume_db, UPH_MIXER_DB_MIN, UPH_MIXER_DB_MAX);
 
@@ -460,6 +465,7 @@ static bool uph_settings_audio_pending_changed(const Uph_AudioSettings *pending)
 		|| pending->sample_rate != audio->sample_rate
 		|| pending->buffer_size != audio->buffer_size
 		|| pending->channels != audio->channels
+		|| pending->input_channels != audio->input_channels
 		|| pending->input_channel != audio->input_channel;
 }
 
@@ -473,6 +479,7 @@ static void uph_settings_audio_copy_device_fields(Uph_AudioSettings *dst, const 
 	dst->sample_rate = src->sample_rate;
 	dst->buffer_size = src->buffer_size;
 	dst->channels = src->channels;
+	dst->input_channels = src->input_channels;
 	dst->input_channel = src->input_channel;
 }
 
@@ -1215,10 +1222,19 @@ static void uph_settings_page_audio(Uph_SettingsState *data)
 
 	if (uph_audio_engine_input_channel_count() > 1)
 	{
-		UPH_SETTINGS_ROW(NAUI_TR("settings.audio.input_channel"), UPH_SETTINGS_NO_ID)
+		UPH_SETTINGS_ROW(NAUI_TR("settings.audio.input_mode"), UPH_SETTINGS_NO_ID)
 		{
-			uph_settings_value_dropdown(&pending->input_channel, uph_settings_input_channels, uph_settings_input_channel_labels,
-				UPH_SETTINGS_COUNT(uph_settings_input_channels), leaf_id("uph_settings_input_channel"));
+			uph_settings_value_dropdown(&pending->input_channels, uph_settings_input_modes, uph_settings_input_mode_labels,
+				UPH_SETTINGS_COUNT(uph_settings_input_modes), leaf_id("uph_settings_input_mode"));
+		}
+
+		if (pending->input_channels == 1)
+		{
+			UPH_SETTINGS_ROW(NAUI_TR("settings.audio.input_channel"), UPH_SETTINGS_NO_ID)
+			{
+				uph_settings_value_dropdown(&pending->input_channel, uph_settings_input_channels, uph_settings_input_channel_labels,
+					UPH_SETTINGS_COUNT(uph_settings_input_channels), leaf_id("uph_settings_input_channel"));
+			}
 		}
 	}
 	// uph_settings_checkbox_row(NAUI_TR("settings.audio.auto_restart"), &audio->auto_restart_on_device_change, leaf_id("uph_settings_auto_restart"));

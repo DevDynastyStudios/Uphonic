@@ -319,6 +319,7 @@
 	"settings.audio.devices": "デバイス",
 	"settings.audio.exclusive_mode": "排他モード",
 	"settings.audio.input_device": "入力デバイス",
+	"settings.audio.input_mode": "入力モード",
 	"settings.audio.input_channel": "入力チャンネル",
 	"settings.audio.monitor_volume": "モニター音量",
 	"settings.audio.monitoring": "モニタリング",

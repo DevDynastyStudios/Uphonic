@@ -2567,6 +2567,7 @@ static void uph_audio_engine_render_callback(ma_device *device, void *output, co
         ? (float)((buffer_end_beat - playhead_start_beat) * 60.0 / buffer_seconds)
         : 0.0f;
 
+    const uint32_t input_mode_channels = uph_state.settings.audio.input_channels;
     const uint32_t input_channel = uph_state.settings.audio.input_channel;
     const float *input_f = NULL;
     const float *captured = NULL;
@@ -2591,14 +2592,14 @@ static void uph_audio_engine_render_callback(ma_device *device, void *output, co
 
     if (input_channels > 0)
     {
-
-        const ma_uint32 channel = input_channel < input_channels ? input_channel : 0;
+        const bool stereo = input_mode_channels == 2 && input_channels > 1;
+        const ma_uint32 left = stereo ? 0 : (input_channel < input_channels ? input_channel : 0);
+        const ma_uint32 right = stereo ? 1 : left;
         float *routed = alloca(frame_count * 2 * sizeof(float));
         for (ma_uint32 f = 0; f < frame_count; f++)
         {
-            float s = captured[f * input_channels + channel];
-            routed[f * 2 + 0] = s;
-            routed[f * 2 + 1] = s;
+            routed[f * 2 + 0] = captured[f * input_channels + left];
+            routed[f * 2 + 1] = captured[f * input_channels + right];
         }
         input_f = routed;
     }

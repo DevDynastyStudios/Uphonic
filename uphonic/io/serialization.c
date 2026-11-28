@@ -698,6 +698,7 @@ static void uph_io_save_editor_settings_audio(Naui_Json* json, Naui_JsonValue* o
 	naui_json_set_int(json, object, "sample_rate", (int)audio->sample_rate);
 	naui_json_set_int(json, object, "buffer_size", (int)audio->buffer_size);
 	naui_json_set_int(json, object, "channels", (int)audio->channels);
+	naui_json_set_int(json, object, "input_channels", (int)audio->input_channels);
 	naui_json_set_int(json, object, "input_channel", (int)audio->input_channel);
 	naui_json_set_number(json, object, "monitor_volume_db", audio->monitor_volume_db);
 	naui_json_set_bool(json, object, "exclusive_mode", audio->exclusive_mode);
@@ -1623,6 +1624,7 @@ static void uph_io_load_editor_settings_audio(Uph_AudioSettings* audio, const Na
 	uph_io_read_uint32(object, "sample_rate", &audio->sample_rate);
 	uph_io_read_uint32(object, "buffer_size", &audio->buffer_size);
 	uph_io_read_uint32(object, "channels", &audio->channels);
+	uph_io_read_uint32(object, "input_channels", &audio->input_channels);
 	uph_io_read_uint32(object, "input_channel", &audio->input_channel);
 	uph_io_read_float(object, "monitor_volume_db", &audio->monitor_volume_db);
 	uph_io_read_bool(object, "exclusive_mode", &audio->exclusive_mode);

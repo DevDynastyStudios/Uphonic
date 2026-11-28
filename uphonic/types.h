@@ -45,6 +45,7 @@ typedef struct Uph_AudioSettings
 	uint32_t sample_rate;
 	uint32_t buffer_size;
 	uint32_t channels;
+	uint32_t input_channels;
 	uint32_t input_channel;
 	float monitor_volume_db;
 	bool exclusive_mode;
