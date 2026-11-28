@@ -9,6 +9,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include <dirent.h>
 
 #define UPL_WINDOW_API CLAP_WINDOW_API_X11
 #define UPL_USE_HOST_TIMER 1
@@ -46,6 +47,26 @@ static double upl__time(void)
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+}
+
+static FILE *upl__file_open(const char *path)
+{
+	return fopen(path, "rb");
+}
+
+static void upl__directory_each(const char *path, void (*callback)(void *user_data, const char *name), void *user_data)
+{
+	DIR *directory = opendir(path);
+	if (!directory)
+		return;
+
+	for (struct dirent *entry = readdir(directory); entry; entry = readdir(directory))
+	{
+		if (entry->d_name[0] != '.')
+			callback(user_data, entry->d_name);
+	}
+
+	closedir(directory);
 }
 
 static bool upl__window_create(Upl_Plugin *plugin, const clap_window_t *parent)

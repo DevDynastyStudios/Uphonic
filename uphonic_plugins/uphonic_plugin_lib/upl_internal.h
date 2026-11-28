@@ -9,6 +9,7 @@
 #define UPL_DOUBLE_CLICK_TIME		0.35
 #define UPL_DOUBLE_CLICK_DISTANCE	4
 #define UPL_TEXT_INPUT_SIZE			64
+#define UPL_PATH_SIZE				4096
 
 typedef struct
 {
@@ -114,6 +115,18 @@ struct Upl_Image
 	int32_t height;
 };
 
+typedef struct
+{
+	Upl_Language current_language;
+	Upl_Language retired_language;
+	Upl_LanguageMeta *meta_cache;
+	uint32_t meta_count;
+	bool current_loaded;
+	bool retired_loaded;
+	bool meta_cache_init;
+}
+Upl_Localization;
+
 struct Upl_Plugin
 {
 	clap_plugin_t clap;
@@ -129,6 +142,8 @@ struct Upl_Plugin
 	bool active;
 	Upl_Gui gui;
 	Upl_FileDialogState file_dialog;
+	Upl_Localization localization;
+	char data_path[UPL_PATH_SIZE];
 };
 
 static bool upl__window_create(Upl_Plugin *plugin, const clap_window_t *parent);
@@ -138,6 +153,8 @@ static void upl__window_set_visible(Upl_Plugin *plugin, bool visible);
 static void upl__window_redraw(Upl_Plugin *plugin);
 static void upl__window_poll(Upl_Plugin *plugin);
 static double upl__time(void);
+static FILE *upl__file_open(const char *path);
+static void upl__directory_each(const char *path, void (*callback)(void *user_data, const char *name), void *user_data);
 
 static bool upl__file_dialog_begin(Upl_Plugin *plugin, const Upl_FileDialog *dialog);
 static void upl__file_dialog_poll(Upl_Plugin *plugin);
@@ -161,6 +178,9 @@ static void upl__gfx_image_release(Upl_Image *image);
 static void upl__shadow_layers(float x, float y, float width, float height, const float radii[4], float blur, Leaf_Color color);
 static uint8_t *upl__image_premultiply(const Upl_Image *image, Leaf_Color tint, bool bgra);
 static uint32_t upl__color_key(Leaf_Color color);
+
+static void upl__localization_init(Upl_Plugin *plugin);
+static void upl__localization_shutdown(Upl_Plugin *plugin);
 
 static void upl__gui_tick(Upl_Plugin *plugin);
 static void upl__gui_draw(Upl_Plugin *plugin);

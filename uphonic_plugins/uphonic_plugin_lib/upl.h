@@ -273,19 +273,38 @@ enum
 	UPL_TEXT_RTL
 };
 
-typedef struct Upl_Language Upl_Language;
-struct Upl_Language
+typedef struct
 {
-	const char *code;
-	const char *name;
-	Upl_TextDirection direction;
-	const char *const *strings;
-	uint32_t string_count;
-	const Upl_Language *fallback;
-};
+	Upl_String filename;
+	Upl_String language_code;
+	Upl_String region_code;
+	Upl_String display_name;
+	Upl_TextDirection text_direction;
+}
+Upl_LanguageMeta;
 
-#define UPL_ARRAY_COUNT(array) (uint32_t)(sizeof(array) / sizeof((array)[0]))
-#define UPL_TR_FORMAT(language, id, ...) upl_tr_format(language, id, (const char *[]){ __VA_ARGS__ }, (uint32_t)(sizeof((const char *[]){ __VA_ARGS__ }) / sizeof(const char *)))
+typedef struct
+{
+	const char *key;
+	const char *value;
+	uint32_t hash;
+	bool is_interpolated;
+}
+Upl_LanguageEntry;
+
+typedef struct
+{
+	Upl_LanguageMeta meta;
+	Upl_LanguageEntry *entries;
+	uint32_t entry_count;
+	uint32_t *slots;
+	uint32_t slot_count;
+	char *storage;
+}
+Upl_Language;
+
+#define UPL_TR(key) upl_localization_get(upl_localization_get_current(upl_current()), key)
+#define UPL_TR_INTRP(key, ...) upl_localization_format(upl_localization_get_current(upl_current()), key, (const char *[]){ __VA_ARGS__ }, (uint32_t)(sizeof((const char *[]){ __VA_ARGS__ }) / sizeof(const char *)))
 
 typedef struct
 {
@@ -306,6 +325,8 @@ typedef struct
 
 	uint32_t gui_width;
 	uint32_t gui_height;
+
+	const char *data_folder;
 
 	void *(*create)(Upl_Plugin *plugin);
 	void (*destroy)(Upl_Plugin *plugin);
@@ -459,10 +480,19 @@ size_t upl_string_next_char(const Upl_String *str, size_t index);
 size_t upl_string_insert_codepoint(Upl_String *dest, size_t index, uint32_t codepoint);
 bool upl_string_append_codepoint(Upl_String *dest, uint32_t codepoint);
 
-const char *upl_tr(const Upl_Language *language, uint32_t id);
-Upl_String upl_tr_format(const Upl_Language *language, uint32_t id, const char *const *args, uint32_t arg_count);
-const Upl_Language *upl_language_find(const Upl_Language *const *languages, uint32_t count, const char *code);
-void upl_locale_split(const char *code, Upl_String *out_language, Upl_String *out_region);
+const char *upl_data_path(Upl_Plugin *plugin);
+
+bool upl_localization_set_current(Upl_Plugin *plugin, const char *language_code);
+void upl_localization_set_current_lang(Upl_Plugin *plugin, Upl_Language *language);
+Upl_Language *upl_localization_get_current(Upl_Plugin *plugin);
+void upl_localization_reload_meta_cache(Upl_Plugin *plugin);
+const Upl_LanguageMeta *upl_localization_get_languages(Upl_Plugin *plugin, uint32_t *out_count);
+void upl_localization_split_locale(const char *code, Upl_String *out_lang, Upl_String *out_region);
+bool upl_localization_load(Upl_Plugin *plugin, const char *language_code, Upl_Language *out_language);
+bool upl_localization_load_file(const char *path, Upl_Language *out_language);
+const char *upl_localization_get(const Upl_Language *language, const char *key);
+Upl_String upl_localization_format(const Upl_Language *language, const char *key, const char *const *args, uint32_t arg_count);
+void upl_localization_free(Upl_Language *language);
 
 #ifdef __cplusplus
 }

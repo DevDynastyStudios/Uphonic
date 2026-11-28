@@ -68,6 +68,15 @@ local function rmdir(path)
     end
 end
 
+local function copy_dir(source, destination)
+    rmdir(destination)
+    if IS_WINDOWS then
+        return ran_ok(os.execute(('xcopy "%s" "%s\\" /E /I /Q /Y >nul'):format(source, destination)))
+    end
+
+    return ran_ok(os.execute(('cp -R "%s" "%s"'):format(source, destination)))
+end
+
 local function write_file(path, content)
     local f = assert(io.open(path, "wb"))
     f:write(content)
@@ -181,6 +190,12 @@ local function compile(plugin, release)
     info("%s", cmd)
 
     if ran_ok(os.execute(cmd)) then
+        local data = plugin .. SEP .. plugin .. ".data"
+        if exists(data) and not copy_dir(data, build_dir .. SEP .. plugin .. ".data") then
+            fail("Failed to copy '%s'", data)
+            return 1
+        end
+
         success("Compiled '%s'", build_dir .. SEP .. plugin .. ".clap")
         return 0
     end

@@ -54,6 +54,38 @@ static double upl__time(void)
 	return (double)counter.QuadPart / (double)frequency.QuadPart;
 }
 
+static FILE *upl__file_open(const char *path)
+{
+	wchar_t wide[UPL_PATH_SIZE];
+	if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, wide, UPL_PATH_SIZE))
+		return NULL;
+
+	return _wfopen(wide, L"rb");
+}
+
+static void upl__directory_each(const char *path, void (*callback)(void *user_data, const char *name), void *user_data)
+{
+	char pattern[UPL_PATH_SIZE];
+	wchar_t wide[UPL_PATH_SIZE];
+	if (snprintf(pattern, sizeof(pattern), "%s/*", path) >= (int)sizeof(pattern) || !MultiByteToWideChar(CP_UTF8, 0, pattern, -1, wide, UPL_PATH_SIZE))
+		return;
+
+	WIN32_FIND_DATAW data;
+	HANDLE find = FindFirstFileW(wide, &data);
+	if (find == INVALID_HANDLE_VALUE)
+		return;
+
+	do
+	{
+		char name[UPL_PATH_SIZE];
+		if (!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && WideCharToMultiByte(CP_UTF8, 0, data.cFileName, -1, name, (int)sizeof(name), NULL, NULL))
+			callback(user_data, name);
+	}
+	while (FindNextFileW(find, &data));
+
+	FindClose(find);
+}
+
 static void upl__win32_render(Upl_Plugin *plugin)
 {
 	Upl_Win32Window *window = (Upl_Win32Window *)plugin->gui.window;

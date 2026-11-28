@@ -2,6 +2,7 @@
 #include <objc/runtime.h>
 #include <objc/message.h>
 #include <mach/mach_time.h>
+#include <dirent.h>
 
 #define UPL_WINDOW_API CLAP_WINDOW_API_COCOA
 #define UPL_USE_HOST_TIMER 0
@@ -47,6 +48,26 @@ static double upl__time(void)
 		mach_timebase_info(&timebase);
 
 	return (double)mach_absolute_time() * (double)timebase.numer / (double)timebase.denom * 1e-9;
+}
+
+static FILE *upl__file_open(const char *path)
+{
+	return fopen(path, "rb");
+}
+
+static void upl__directory_each(const char *path, void (*callback)(void *user_data, const char *name), void *user_data)
+{
+	DIR *directory = opendir(path);
+	if (!directory)
+		return;
+
+	for (struct dirent *entry = readdir(directory); entry; entry = readdir(directory))
+	{
+		if (entry->d_name[0] != '.')
+			callback(user_data, entry->d_name);
+	}
+
+	closedir(directory);
 }
 
 static Upl_Plugin *upl__cocoa_plugin(id view)

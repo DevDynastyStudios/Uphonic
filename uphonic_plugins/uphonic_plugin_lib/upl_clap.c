@@ -4,6 +4,7 @@ typedef struct
 {
 	clap_plugin_descriptor_t descriptor;
 	uint32_t init_count;
+	char plugin_path[UPL_PATH_SIZE];
 }
 Upl_ModuleState;
 
@@ -16,6 +17,11 @@ static const char *const upl__empty_features[] = { NULL };
 void *upl_user_data(Upl_Plugin *plugin)
 {
 	return plugin ? plugin->user_data : NULL;
+}
+
+const char *upl_data_path(Upl_Plugin *plugin)
+{
+	return plugin && plugin->data_path[0] ? plugin->data_path : NULL;
 }
 
 double upl_param(Upl_Plugin *plugin, uint32_t index)
@@ -233,6 +239,7 @@ static bool upl__clap_init(const clap_plugin_t *clap)
 	plugin->host_params = (const clap_host_params_t *)host->get_extension(host, CLAP_EXT_PARAMS);
 	plugin->host_timer = (const clap_host_timer_support_t *)host->get_extension(host, CLAP_EXT_TIMER_SUPPORT);
 	plugin->host_gui = (const clap_host_gui_t *)host->get_extension(host, CLAP_EXT_GUI);
+	upl__localization_init(plugin);
 
 	if (upl_descriptor.create)
 		plugin->user_data = upl_descriptor.create(plugin);
@@ -251,6 +258,7 @@ static void upl__clap_destroy(const clap_plugin_t *clap)
 	if (upl_descriptor.destroy)
 		upl_descriptor.destroy(plugin);
 
+	upl__localization_shutdown(plugin);
 	free(plugin->values);
 	free(plugin->pending);
 	free(plugin);
@@ -827,6 +835,24 @@ static const clap_plugin_descriptor_t *upl__factory_descriptor(const clap_plugin
 	return index == 0 ? &upl__module_state.descriptor : NULL;
 }
 
+static void upl__data_path_resolve(Upl_Plugin *plugin)
+{
+	const char *plugin_path = upl__module_state.plugin_path;
+	if (!upl_descriptor.data_folder || !plugin_path[0])
+		return;
+
+	size_t directory = 0;
+	for (size_t i = 0; plugin_path[i]; i++)
+	{
+		if (plugin_path[i] == '/' || plugin_path[i] == '\\')
+			directory = i;
+	}
+
+	const int written = snprintf(plugin->data_path, sizeof(plugin->data_path), "%.*s/%s", (int)directory, plugin_path, upl_descriptor.data_folder);
+	if (written <= 0 || (size_t)written >= sizeof(plugin->data_path))
+		plugin->data_path[0] = '\0';
+}
+
 static const clap_plugin_t *upl__factory_create(const clap_plugin_factory_t *factory, const clap_host_t *host, const char *plugin_id)
 {
 	(void)factory;
@@ -839,6 +865,7 @@ static const clap_plugin_t *upl__factory_create(const clap_plugin_factory_t *fac
 	plugin->values = (_Atomic double *)calloc(count ? count : 1, sizeof(_Atomic double));
 	plugin->pending = (atomic_uint *)calloc(count ? count : 1, sizeof(atomic_uint));
 	atomic_init(&plugin->ui_dirty, false);
+	upl__data_path_resolve(plugin);
 	for (uint32_t i = 0; i < count; i++)
 	{
 		atomic_init(&plugin->values[i], upl__param_constrain(i, upl_descriptor.params[i].default_value));
@@ -871,10 +898,12 @@ static const clap_plugin_factory_t upl__factory = {
 
 static bool upl__entry_init(const char *plugin_path)
 {
-	(void)plugin_path;
 	Upl_ModuleState *state = &upl__module_state;
 	if (state->init_count++ > 0)
 		return true;
+
+	if (!plugin_path || snprintf(state->plugin_path, sizeof(state->plugin_path), "%s", plugin_path) >= (int)sizeof(state->plugin_path))
+		state->plugin_path[0] = '\0';
 
 	state->descriptor = (clap_plugin_descriptor_t) {
 		.clap_version = CLAP_VERSION_INIT,
