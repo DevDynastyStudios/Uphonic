@@ -64,7 +64,11 @@ static FILE *upl__file_open(const char *path)
 	if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, wide, UPL_PATH_SIZE))
 		return NULL;
 
-	return _wfopen(wide, L"rb");
+	FILE *file = NULL;
+	if (_wfopen_s(&file, wide, L"rb") != 0)
+		return NULL;
+
+	return file;
 }
 
 static void upl__directory_each(const char *path, void (*callback)(void *user_data, const char *name), void *user_data)
