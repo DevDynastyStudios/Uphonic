@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <commdlg.h>
+#include <imm.h>
 
 #define UPL_WINDOW_API CLAP_WINDOW_API_WIN32
 #define UPL_USE_HOST_TIMER 0
@@ -16,6 +17,8 @@
 #define UPL_WIN32_DIALOG_TITLE_SIZE 256
 #define UPL_WIN32_DIALOG_FILTER_SIZE 1024
 #define UPL_WIN32_DIALOG_PATH_SIZE 4096
+#define UPL_WIN32_IME_MAX_UTF16 512
+#define UPL_WIN32_IS_TARGET(attribute) ((attribute) == ATTR_TARGET_CONVERTED || (attribute) == ATTR_TARGET_NOTCONVERTED)
 
 typedef struct
 {
@@ -23,6 +26,7 @@ typedef struct
 	Upl_D2DSurface *surface;
 	bool tracking_leave;
 	wchar_t high_surrogate;
+	HIMC himc;
 }
 Upl_Win32Window;
 
@@ -148,6 +152,217 @@ static void upl__win32_char(Upl_Plugin *plugin, Upl_Win32Window *window, wchar_t
 	upl__input_text(plugin, codepoint);
 }
 
+static void upl__win32_ime_commit(Upl_Plugin *plugin, const WCHAR *text, int32_t length)
+{
+	for (int32_t i = 0; i < length; i++)
+	{
+		uint32_t codepoint = text[i];
+		if (IS_HIGH_SURROGATE(text[i]) && i + 1 < length && IS_LOW_SURROGATE(text[i + 1]))
+		{
+			codepoint = 0x10000u + (((uint32_t)text[i] - 0xD800u) << 10) + ((uint32_t)text[i + 1] - 0xDC00u);
+			i++;
+		}
+		else if (text[i] >= 0xD800 && text[i] <= 0xDFFF)
+		{
+			continue;
+		}
+
+		upl__input_text(plugin, codepoint);
+	}
+}
+
+static int32_t upl__win32_utf16_to_utf8(const WCHAR *src, int32_t src_length, char *dst, int32_t dst_capacity, int32_t *offsets)
+{
+	int32_t out = 0;
+	int32_t i = 0;
+	for (; i < src_length; i++)
+	{
+		uint32_t codepoint = src[i];
+		int32_t units = 1;
+		if (IS_HIGH_SURROGATE(src[i]) && i + 1 < src_length && IS_LOW_SURROGATE(src[i + 1]))
+		{
+			codepoint = 0x10000u + (((uint32_t)src[i] - 0xD800u) << 10) + ((uint32_t)src[i + 1] - 0xDC00u);
+			units = 2;
+		}
+
+		char bytes[4];
+		const int32_t count = (int32_t)upl_utf8_encode_or_replace(codepoint, bytes);
+		if (out + count >= dst_capacity)
+			break;
+
+		offsets[i] = out;
+		if (units == 2)
+			offsets[i + 1] = out;
+
+		memcpy(dst + out, bytes, (size_t)count);
+		out += count;
+		i += units - 1;
+	}
+
+	for (int32_t k = i; k <= src_length; k++)
+		offsets[k] = out;
+
+	dst[out] = '\0';
+	return out;
+}
+
+static void upl__win32_ime_clauses(Upl_Plugin *plugin, HIMC himc, int32_t length, const int32_t *offsets)
+{
+	BYTE attributes[UPL_WIN32_IME_MAX_UTF16];
+	LONG attribute_bytes = ImmGetCompositionStringW(himc, GCS_COMPATTR, attributes, sizeof(attributes));
+	if (attribute_bytes < 0)
+		attribute_bytes = 0;
+
+	DWORD clause_offsets[UPL_IME_MAX_CLAUSES + 1];
+	int32_t clause_offset_count = 0;
+	const LONG clause_bytes = ImmGetCompositionStringW(himc, GCS_COMPCLAUSE, NULL, 0);
+	if (clause_bytes > 0 && clause_bytes <= (LONG)sizeof(clause_offsets))
+	{
+		const LONG read = ImmGetCompositionStringW(himc, GCS_COMPCLAUSE, clause_offsets, sizeof(clause_offsets));
+		clause_offset_count = read > 0 ? (int32_t)(read / (LONG)sizeof(DWORD)) : 0;
+	}
+
+	plugin->gui.ime.clause_count = 0;
+	if (clause_offset_count >= 2)
+	{
+		for (int32_t i = 0; i + 1 < clause_offset_count; i++)
+		{
+			const int32_t start = (int32_t)(clause_offsets[i] < (DWORD)length ? clause_offsets[i] : (DWORD)length);
+			const int32_t end = (int32_t)(clause_offsets[i + 1] < (DWORD)length ? clause_offsets[i + 1] : (DWORD)length);
+			const BYTE attribute = start < attribute_bytes ? attributes[start] : ATTR_INPUT;
+			upl__ime_push_clause(plugin, offsets[start], offsets[end], UPL_WIN32_IS_TARGET(attribute));
+		}
+
+		return;
+	}
+
+	int32_t start = 0;
+	while (start < length)
+	{
+		const BYTE attribute = start < attribute_bytes ? attributes[start] : ATTR_INPUT;
+		int32_t end = start + 1;
+		while (end < length && (end < attribute_bytes ? attributes[end] : ATTR_INPUT) == attribute)
+			end++;
+
+		upl__ime_push_clause(plugin, offsets[start], offsets[end], UPL_WIN32_IS_TARGET(attribute));
+		start = end;
+	}
+}
+
+static void upl__win32_ime_composition(Upl_Plugin *plugin, HWND hwnd, LPARAM flags)
+{
+	HIMC himc = ImmGetContext(hwnd);
+	if (!himc)
+		return;
+
+	if (flags & GCS_RESULTSTR)
+	{
+		WCHAR result[UPL_WIN32_IME_MAX_UTF16];
+		LONG bytes = ImmGetCompositionStringW(himc, GCS_RESULTSTR, result, sizeof(result));
+		if (bytes > (LONG)sizeof(result))
+			bytes = (LONG)sizeof(result);
+		if (bytes > 0)
+			upl__win32_ime_commit(plugin, result, bytes / (LONG)sizeof(WCHAR));
+	}
+
+	if (!(flags & GCS_COMPSTR))
+	{
+		upl__ime_clear_composition(plugin);
+		ImmReleaseContext(hwnd, himc);
+		return;
+	}
+
+	Upl_Ime *ime = &plugin->gui.ime;
+	WCHAR composition[UPL_WIN32_IME_MAX_UTF16];
+	LONG bytes = ImmGetCompositionStringW(himc, GCS_COMPSTR, composition, sizeof(composition));
+	if (bytes > (LONG)sizeof(composition))
+		bytes = (LONG)sizeof(composition);
+
+	const int32_t length = bytes > 0 ? (int32_t)(bytes / (LONG)sizeof(WCHAR)) : 0;
+	upl__ime_clear_composition(plugin);
+	ime->composing = true;
+	if (length > 0)
+	{
+		int32_t offsets[UPL_WIN32_IME_MAX_UTF16 + 1];
+		ime->length = upl__win32_utf16_to_utf8(composition, length, ime->text, UPL_IME_MAX_TEXT, offsets);
+
+		LONG cursor = ImmGetCompositionStringW(himc, GCS_CURSORPOS, NULL, 0);
+		if (cursor < 0 || cursor > length)
+			cursor = length;
+
+		ime->cursor = offsets[cursor];
+		upl__win32_ime_clauses(plugin, himc, length, offsets);
+	}
+
+	ImmReleaseContext(hwnd, himc);
+}
+
+static LRESULT upl__win32_ime_query_char_position(Upl_Plugin *plugin, HWND hwnd, IMECHARPOSITION *position)
+{
+	const Upl_Ime *ime = &plugin->gui.ime;
+	if (ime->mode != UPL_IME_MODE_TEXT || !position || position->dwSize < sizeof(IMECHARPOSITION))
+		return 0;
+
+	POINT caret = { ime->area_x + ime->caret_x, ime->area_y };
+	POINT origin = { ime->area_x, ime->area_y };
+	ClientToScreen(hwnd, &caret);
+	ClientToScreen(hwnd, &origin);
+
+	position->pt = caret;
+	position->cLineHeight = (UINT)(ime->area_height > 0 ? ime->area_height : 1);
+	position->rcDocument = (RECT) { origin.x, origin.y, origin.x + ime->area_width, origin.y + ime->area_height };
+	return 1;
+}
+
+static void upl__ime_platform_apply_area(Upl_Plugin *plugin)
+{
+	Upl_Win32Window *window = (Upl_Win32Window *)plugin->gui.window;
+	HIMC himc = ImmGetContext(window->hwnd);
+	if (!himc)
+		return;
+
+	const Upl_Ime *ime = &plugin->gui.ime;
+	const int32_t width = ime->area_width > 0 ? ime->area_width : 1;
+	const int32_t caret_x = ime->area_x + ime->caret_x;
+
+	COMPOSITIONFORM composition = { .dwStyle = CFS_POINT, .ptCurrentPos = { caret_x, ime->area_y } };
+	ImmSetCompositionWindow(himc, &composition);
+
+	CANDIDATEFORM candidate = {
+		.dwIndex = 0,
+		.dwStyle = CFS_EXCLUDE,
+		.ptCurrentPos = { caret_x, ime->area_y + ime->area_height },
+		.rcArea = { ime->area_x, ime->area_y, ime->area_x + width, ime->area_y + ime->area_height }
+	};
+	ImmSetCandidateWindow(himc, &candidate);
+	ImmReleaseContext(window->hwnd, himc);
+}
+
+static void upl__ime_platform_cancel(Upl_Plugin *plugin)
+{
+	Upl_Win32Window *window = (Upl_Win32Window *)plugin->gui.window;
+	HIMC himc = ImmGetContext(window->hwnd);
+	if (!himc)
+		return;
+
+	ImmNotifyIME(himc, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+	ImmReleaseContext(window->hwnd, himc);
+}
+
+static void upl__ime_platform_set_mode(Upl_Plugin *plugin, Upl_ImeMode mode)
+{
+	Upl_Win32Window *window = (Upl_Win32Window *)plugin->gui.window;
+	if (mode == UPL_IME_MODE_TEXT)
+	{
+		ImmAssociateContext(window->hwnd, window->himc);
+		upl__ime_platform_apply_area(plugin);
+		return;
+	}
+
+	upl__ime_platform_cancel(plugin);
+	ImmAssociateContext(window->hwnd, NULL);
+}
+
 static LRESULT CALLBACK upl__win32_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
 	if (message == WM_NCCREATE)
@@ -220,6 +435,13 @@ static LRESULT CALLBACK upl__win32_proc(HWND hwnd, UINT message, WPARAM wparam, 
 			return DLGC_WANTALLKEYS | DLGC_WANTCHARS;
 		case WM_KEYDOWN:
 		case WM_SYSKEYDOWN:
+			if (wparam == VK_PROCESSKEY && plugin->gui.ime.mode != UPL_IME_MODE_TEXT)
+			{
+				const UINT real_key = ImmGetVirtualKey(hwnd);
+				if (real_key != 0 && real_key != VK_PROCESSKEY)
+					wparam = real_key;
+			}
+
 			upl__input_key(plugin, upl__win32_key(wparam, lparam), true, (lparam & (1 << 30)) != 0);
 			if (message == WM_SYSKEYDOWN)
 				break;
@@ -233,6 +455,25 @@ static LRESULT CALLBACK upl__win32_proc(HWND hwnd, UINT message, WPARAM wparam, 
 		case WM_CHAR:
 			upl__win32_char(plugin, window, (wchar_t)wparam);
 			return 0;
+		case WM_IME_SETCONTEXT:
+			lparam &= ~(LPARAM)ISC_SHOWUICOMPOSITIONWINDOW;
+			return DefWindowProcW(hwnd, message, wparam, lparam);
+		case WM_IME_STARTCOMPOSITION:
+			plugin->gui.ime.composing = true;
+			upl__ime_platform_apply_area(plugin);
+			return 0;
+		case WM_IME_COMPOSITION:
+			upl__win32_ime_composition(plugin, hwnd, lparam);
+			return 0;
+		case WM_IME_ENDCOMPOSITION:
+			upl__ime_clear_composition(plugin);
+			return 0;
+		case WM_IME_CHAR:
+			return 0;
+		case WM_IME_REQUEST:
+			if (wparam == IMR_QUERYCHARPOSITION)
+				return upl__win32_ime_query_char_position(plugin, hwnd, (IMECHARPOSITION *)lparam);
+			break;
 		case WM_SETFOCUS:
 			upl__input_focus(plugin, true);
 			return 0;
@@ -321,6 +562,8 @@ static bool upl__window_create(Upl_Plugin *plugin, const clap_window_t *parent)
 		return false;
 	}
 
+	window->himc = ImmCreateContext();
+	upl__ime_platform_set_mode(plugin, plugin->gui.ime.mode);
 	SetTimer(window->hwnd, UPL_WIN32_TIMER_ID, UPL_FRAME_INTERVAL_MS, NULL);
 	return true;
 }
@@ -332,6 +575,10 @@ static void upl__window_destroy(Upl_Plugin *plugin)
 		return;
 
 	KillTimer(window->hwnd, UPL_WIN32_TIMER_ID);
+	ImmAssociateContext(window->hwnd, NULL);
+	if (window->himc)
+		ImmDestroyContext(window->himc);
+
 	upl__d2d_surface_destroy(window->surface);
 	SetWindowLongPtrW(window->hwnd, GWLP_USERDATA, 0);
 	DestroyWindow(window->hwnd);

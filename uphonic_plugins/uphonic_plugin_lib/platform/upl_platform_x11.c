@@ -3,6 +3,7 @@
 #include <X11/XKBlib.h>
 #include <X11/keysym.h>
 #include <errno.h>
+#include <wchar.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
@@ -18,6 +19,8 @@
 #define UPL_X11_DIALOG_PATH_SIZE 4096
 #define UPL_X11_DIALOG_TEXT_SIZE 1024
 #define UPL_X11_KEY_TEXT_SIZE 32
+#define UPL_X11_IME_MAX_CHARS 256
+#define UPL_X11_EVENT_MASK (ExposureMask | PointerMotionMask | ButtonPressMask | ButtonReleaseMask | EnterWindowMask | LeaveWindowMask | StructureNotifyMask | KeyPressMask | KeyReleaseMask | FocusChangeMask)
 
 extern char **environ;
 
@@ -29,6 +32,14 @@ typedef struct
 	Upl_GlSurface *surface;
 	XIM im;
 	XIC ic;
+	XIMStyle im_style;
+	XFontSet im_fontset;
+	XICCallback preedit_callbacks[4];
+	uint32_t preedit_chars[UPL_X11_IME_MAX_CHARS];
+	XIMFeedback preedit_feedback[UPL_X11_IME_MAX_CHARS];
+	int32_t preedit_length;
+	int32_t preedit_caret;
+	bool focused;
 }
 Upl_X11Window;
 
@@ -69,6 +80,340 @@ static void upl__directory_each(const char *path, void (*callback)(void *user_da
 	closedir(directory);
 }
 
+static void upl__x11_ime_sync_preedit(Upl_Plugin *plugin)
+{
+	Upl_X11Window *window = (Upl_X11Window *)plugin->gui.window;
+	Upl_Ime *ime = &plugin->gui.ime;
+	upl__ime_clear_composition(plugin);
+	ime->composing = true;
+
+	int32_t out = 0;
+	int32_t cursor = -1;
+	int32_t clause_start = 0;
+	XIMFeedback clause_feedback = 0;
+	for (int32_t i = 0; i < window->preedit_length; i++)
+	{
+		if (i == window->preedit_caret)
+			cursor = out;
+
+		char bytes[4];
+		const int32_t count = (int32_t)upl_utf8_encode_or_replace(window->preedit_chars[i], bytes);
+		if (out + count >= UPL_IME_MAX_TEXT)
+			break;
+
+		const XIMFeedback feedback = window->preedit_feedback[i];
+		if (i > 0 && feedback != clause_feedback)
+		{
+			upl__ime_push_clause(plugin, clause_start, out, (clause_feedback & (XIMReverse | XIMHighlight)) != 0);
+			clause_start = out;
+		}
+
+		clause_feedback = feedback;
+		memcpy(ime->text + out, bytes, (size_t)count);
+		out += count;
+	}
+
+	upl__ime_push_clause(plugin, clause_start, out, (clause_feedback & (XIMReverse | XIMHighlight)) != 0);
+	ime->text[out] = '\0';
+	ime->length = out;
+	ime->cursor = cursor < 0 ? out : cursor;
+}
+
+static void upl__x11_ime_reset_preedit(Upl_Plugin *plugin)
+{
+	Upl_X11Window *window = (Upl_X11Window *)plugin->gui.window;
+	window->preedit_length = 0;
+	window->preedit_caret = 0;
+	upl__ime_clear_composition(plugin);
+}
+
+static int upl__x11_preedit_start(XIC ic, XPointer client_data, XPointer call_data)
+{
+	(void)ic;
+	(void)call_data;
+	Upl_Plugin *plugin = (Upl_Plugin *)client_data;
+	upl__x11_ime_reset_preedit(plugin);
+	plugin->gui.ime.composing = true;
+	return UPL_X11_IME_MAX_CHARS;
+}
+
+static int upl__x11_preedit_done(XIC ic, XPointer client_data, XPointer call_data)
+{
+	(void)ic;
+	(void)call_data;
+	upl__x11_ime_reset_preedit((Upl_Plugin *)client_data);
+	return 0;
+}
+
+static int upl__x11_preedit_draw(XIC ic, XPointer client_data, XPointer call_data)
+{
+	(void)ic;
+	Upl_Plugin *plugin = (Upl_Plugin *)client_data;
+	Upl_X11Window *window = (Upl_X11Window *)plugin->gui.window;
+	const XIMPreeditDrawCallbackStruct *draw = (const XIMPreeditDrawCallbackStruct *)call_data;
+	const XIMText *text = draw->text;
+
+	const int32_t length = window->preedit_length;
+	const int32_t first = draw->chg_first < 0 ? 0 : draw->chg_first > length ? length : draw->chg_first;
+	const int32_t removed = draw->chg_length < 0 ? 0 : draw->chg_length > length - first ? length - first : draw->chg_length;
+
+	if (text && !text->string.multi_byte)
+	{
+		for (int32_t i = 0; i < removed && i < (int32_t)text->length; i++)
+			window->preedit_feedback[first + i] = text->feedback ? text->feedback[i] : 0;
+	}
+	else
+	{
+		uint32_t inserted[UPL_X11_IME_MAX_CHARS];
+		int32_t inserted_count = 0;
+
+		if (text && text->encoding_is_wchar)
+		{
+			for (; inserted_count < (int32_t)text->length && inserted_count < UPL_X11_IME_MAX_CHARS; inserted_count++)
+				inserted[inserted_count] = (uint32_t)text->string.wide_char[inserted_count];
+		}
+		else if (text)
+		{
+			wchar_t wide[UPL_X11_IME_MAX_CHARS];
+			const size_t converted = mbstowcs(wide, text->string.multi_byte, UPL_X11_IME_MAX_CHARS);
+			if (converted != (size_t)-1)
+			{
+				for (; inserted_count < (int32_t)converted; inserted_count++)
+					inserted[inserted_count] = (uint32_t)wide[inserted_count];
+			}
+		}
+
+		const int32_t tail = length - first - removed;
+		if (first + inserted_count + tail > UPL_X11_IME_MAX_CHARS)
+			inserted_count = UPL_X11_IME_MAX_CHARS - first - tail;
+
+		memmove(window->preedit_chars + first + inserted_count, window->preedit_chars + first + removed, (size_t)tail * sizeof(uint32_t));
+		memmove(window->preedit_feedback + first + inserted_count, window->preedit_feedback + first + removed, (size_t)tail * sizeof(XIMFeedback));
+
+		for (int32_t i = 0; i < inserted_count; i++)
+		{
+			window->preedit_chars[first + i] = inserted[i];
+			window->preedit_feedback[first + i] = (text->feedback && i < (int32_t)text->length) ? text->feedback[i] : 0;
+		}
+
+		window->preedit_length = first + inserted_count + tail;
+	}
+
+	const int32_t caret = draw->caret;
+	window->preedit_caret = caret < 0 ? 0 : caret > window->preedit_length ? window->preedit_length : caret;
+	upl__x11_ime_sync_preedit(plugin);
+	return 0;
+}
+
+static int upl__x11_preedit_caret(XIC ic, XPointer client_data, XPointer call_data)
+{
+	(void)ic;
+	Upl_Plugin *plugin = (Upl_Plugin *)client_data;
+	Upl_X11Window *window = (Upl_X11Window *)plugin->gui.window;
+	XIMPreeditCaretCallbackStruct *caret = (XIMPreeditCaretCallbackStruct *)call_data;
+
+	int32_t position = window->preedit_caret;
+	switch (caret->direction)
+	{
+		case XIMForwardChar: position++; break;
+		case XIMBackwardChar: position--; break;
+		case XIMAbsolutePosition: position = caret->position; break;
+		case XIMLineStart: position = 0; break;
+		case XIMLineEnd: position = window->preedit_length; break;
+		default: break;
+	}
+
+	if (position < 0)
+		position = 0;
+	if (position > window->preedit_length)
+		position = window->preedit_length;
+
+	window->preedit_caret = position;
+	caret->position = position;
+	upl__x11_ime_sync_preedit(plugin);
+	return 0;
+}
+
+static void upl__x11_ime_destroyed(XIM im, XPointer client_data, XPointer call_data)
+{
+	(void)im;
+	(void)call_data;
+	Upl_Plugin *plugin = (Upl_Plugin *)client_data;
+	Upl_X11Window *window = (Upl_X11Window *)plugin->gui.window;
+	if (!window)
+		return;
+
+	window->im = NULL;
+	window->ic = NULL;
+	upl__x11_ime_reset_preedit(plugin);
+}
+
+static XFontSet upl__x11_ime_fontset(Upl_X11Window *window)
+{
+	if (!window->im_fontset)
+	{
+		char **missing = NULL;
+		int missing_count = 0;
+		char *fallback = NULL;
+		window->im_fontset = XCreateFontSet(window->display, "-*-*-*-*-*-*-*-*-*-*-*-*-*-*", &missing, &missing_count, &fallback);
+		if (missing)
+			XFreeStringList(missing);
+	}
+
+	return window->im_fontset;
+}
+
+static XIC upl__x11_ime_create_ic(Upl_Plugin *plugin, XIMStyle style)
+{
+	Upl_X11Window *window = (Upl_X11Window *)plugin->gui.window;
+	XVaNestedList preedit_attributes = NULL;
+	XPoint spot = { 0, 0 };
+
+	if (style & XIMPreeditCallbacks)
+	{
+		const XICProc procs[4] = { upl__x11_preedit_start, upl__x11_preedit_done, upl__x11_preedit_draw, upl__x11_preedit_caret };
+		for (int32_t i = 0; i < 4; i++)
+			window->preedit_callbacks[i] = (XICCallback) { .client_data = (XPointer)plugin, .callback = procs[i] };
+
+		preedit_attributes = XVaCreateNestedList(0,
+			XNPreeditStartCallback, &window->preedit_callbacks[0],
+			XNPreeditDoneCallback, &window->preedit_callbacks[1],
+			XNPreeditDrawCallback, &window->preedit_callbacks[2],
+			XNPreeditCaretCallback, &window->preedit_callbacks[3],
+			NULL);
+	}
+	else if (style & XIMPreeditPosition)
+	{
+		XFontSet fontset = upl__x11_ime_fontset(window);
+		if (!fontset)
+			return NULL;
+
+		preedit_attributes = XVaCreateNestedList(0, XNSpotLocation, &spot, XNFontSet, fontset, NULL);
+	}
+
+	if (!preedit_attributes)
+		return XCreateIC(window->im, XNInputStyle, style, XNClientWindow, window->window, XNFocusWindow, window->window, NULL);
+
+	XIC ic = XCreateIC(window->im, XNInputStyle, style, XNClientWindow, window->window, XNFocusWindow, window->window, XNPreeditAttributes, preedit_attributes, NULL);
+	XFree(preedit_attributes);
+	return ic;
+}
+
+static bool upl__x11_ime_create_best_ic(Upl_Plugin *plugin)
+{
+	Upl_X11Window *window = (Upl_X11Window *)plugin->gui.window;
+	XIMStyles *styles = NULL;
+	if (XGetIMValues(window->im, XNQueryInputStyle, &styles, NULL) || !styles)
+		return false;
+
+	const XIMStyle preedit_mask = XIMPreeditArea | XIMPreeditCallbacks | XIMPreeditPosition | XIMPreeditNothing | XIMPreeditNone;
+	const XIMStyle preferred[] = { XIMPreeditCallbacks, XIMPreeditPosition, XIMPreeditNothing, XIMPreeditNone };
+
+	for (size_t p = 0; p < sizeof(preferred) / sizeof(preferred[0]) && !window->ic; p++)
+	{
+		for (uint16_t i = 0; i < styles->count_styles && !window->ic; i++)
+		{
+			const XIMStyle style = styles->supported_styles[i];
+			const XIMStyle status = style & ~preedit_mask;
+			if ((style & preedit_mask) != preferred[p] || (status != XIMStatusNothing && status != XIMStatusNone))
+				continue;
+
+			window->ic = upl__x11_ime_create_ic(plugin, style);
+			if (window->ic)
+				window->im_style = style;
+		}
+	}
+
+	XFree(styles);
+	return window->ic != NULL;
+}
+
+static void upl__ime_platform_apply_area(Upl_Plugin *plugin)
+{
+	Upl_X11Window *window = (Upl_X11Window *)plugin->gui.window;
+	if (!window->ic || !(window->im_style & (XIMPreeditPosition | XIMPreeditCallbacks)))
+		return;
+
+	const Upl_Ime *ime = &plugin->gui.ime;
+	XPoint spot = { .x = (short)(ime->area_x + ime->caret_x), .y = (short)(ime->area_y + ime->area_height) };
+	XVaNestedList attributes = XVaCreateNestedList(0, XNSpotLocation, &spot, NULL);
+	XSetICValues(window->ic, XNPreeditAttributes, attributes, NULL);
+	XFree(attributes);
+}
+
+static void upl__ime_platform_cancel(Upl_Plugin *plugin)
+{
+	Upl_X11Window *window = (Upl_X11Window *)plugin->gui.window;
+	if (!window->ic || ((window->im_style & XIMPreeditCallbacks) && window->preedit_length == 0))
+		return;
+
+	char *discarded = XmbResetIC(window->ic);
+	if (discarded)
+		XFree(discarded);
+
+	window->preedit_length = 0;
+	window->preedit_caret = 0;
+}
+
+static void upl__ime_platform_set_mode(Upl_Plugin *plugin, Upl_ImeMode mode)
+{
+	Upl_X11Window *window = (Upl_X11Window *)plugin->gui.window;
+	if (!window->ic)
+		return;
+
+	if (mode == UPL_IME_MODE_TEXT)
+	{
+		if (window->focused)
+			XSetICFocus(window->ic);
+
+		upl__ime_platform_apply_area(plugin);
+		return;
+	}
+
+	upl__ime_platform_cancel(plugin);
+	XUnsetICFocus(window->ic);
+}
+
+static void upl__x11_ime_open(Upl_Plugin *plugin)
+{
+	Upl_X11Window *window = (Upl_X11Window *)plugin->gui.window;
+	if (XSupportsLocale())
+		XSetLocaleModifiers("");
+
+	window->im = XOpenIM(window->display, NULL, NULL, NULL);
+	if (!window->im)
+		return;
+
+	XIMCallback destroy = { .client_data = (XPointer)plugin, .callback = upl__x11_ime_destroyed };
+	XSetIMValues(window->im, XNDestroyCallback, &destroy, NULL);
+
+	if (!upl__x11_ime_create_best_ic(plugin))
+	{
+		XCloseIM(window->im);
+		window->im = NULL;
+		return;
+	}
+
+	long filter_events = 0;
+	XGetICValues(window->ic, XNFilterEvents, &filter_events, NULL);
+	XSelectInput(window->display, window->window, UPL_X11_EVENT_MASK | filter_events);
+	XUnsetICFocus(window->ic);
+}
+
+static void upl__x11_ime_close(Upl_X11Window *window)
+{
+	if (window->ic)
+		XDestroyIC(window->ic);
+	if (window->im)
+		XCloseIM(window->im);
+	if (window->im_fontset)
+		XFreeFontSet(window->display, window->im_fontset);
+
+	window->ic = NULL;
+	window->im = NULL;
+	window->im_fontset = NULL;
+}
+
 static bool upl__window_create(Upl_Plugin *plugin, const clap_window_t *parent)
 {
 	if (strcmp(parent->api, CLAP_WINDOW_API_X11) != 0)
@@ -92,7 +437,7 @@ static bool upl__window_create(Upl_Plugin *plugin, const clap_window_t *parent)
 		.background_pixel = 0,
 		.border_pixel = 0,
 		.colormap = colormap,
-		.event_mask = ExposureMask | PointerMotionMask | ButtonPressMask | ButtonReleaseMask | EnterWindowMask | LeaveWindowMask | StructureNotifyMask | KeyPressMask | KeyReleaseMask | FocusChangeMask
+		.event_mask = UPL_X11_EVENT_MASK
 	};
 
 	const Window handle = XCreateWindow(
@@ -127,9 +472,7 @@ static bool upl__window_create(Upl_Plugin *plugin, const clap_window_t *parent)
 	plugin->gui.window = window;
 
 	XkbSetDetectableAutoRepeat(display, True, NULL);
-	window->im = XOpenIM(display, NULL, NULL, NULL);
-	if (window->im)
-		window->ic = XCreateIC(window->im, XNInputStyle, XIMPreeditNothing | XIMStatusNothing, XNClientWindow, handle, XNFocusWindow, handle, NULL);
+	upl__x11_ime_open(plugin);
 
 	if (plugin->gui.visible)
 		XMapWindow(display, handle);
@@ -144,10 +487,7 @@ static void upl__window_destroy(Upl_Plugin *plugin)
 	if (!window)
 		return;
 
-	if (window->ic)
-		XDestroyIC(window->ic);
-	if (window->im)
-		XCloseIM(window->im);
+	upl__x11_ime_close(window);
 
 	upl__gl_surface_destroy(window->surface);
 	XDestroyWindow(window->display, window->window);
@@ -326,11 +666,16 @@ static void upl__window_poll(Upl_Plugin *plugin)
 				break;
 			}
 			case FocusIn:
-				if (window->ic)
+				window->focused = true;
+				if (window->ic && plugin->gui.ime.mode == UPL_IME_MODE_TEXT)
+				{
 					XSetICFocus(window->ic);
+					upl__ime_platform_apply_area(plugin);
+				}
 				upl__input_focus(plugin, true);
 				break;
 			case FocusOut:
+				window->focused = false;
 				if (window->ic)
 					XUnsetICFocus(window->ic);
 				upl__input_focus(plugin, false);

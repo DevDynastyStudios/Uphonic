@@ -10,6 +10,8 @@
 #define UPL_DOUBLE_CLICK_DISTANCE	4
 #define UPL_TEXT_INPUT_SIZE			64
 #define UPL_PATH_SIZE				4096
+#define UPL_IME_MAX_TEXT			1024
+#define UPL_IME_MAX_CLAUSES			32
 
 typedef struct
 {
@@ -37,6 +39,23 @@ Upl_Input;
 
 typedef struct
 {
+	Upl_ImeMode mode;
+	bool composing;
+	char text[UPL_IME_MAX_TEXT];
+	int32_t length;
+	int32_t cursor;
+	Upl_ImeClause clauses[UPL_IME_MAX_CLAUSES];
+	int32_t clause_count;
+	int32_t area_x;
+	int32_t area_y;
+	int32_t area_width;
+	int32_t area_height;
+	int32_t caret_x;
+}
+Upl_Ime;
+
+typedef struct
+{
 	int32_t param;
 	float start_y;
 	double start_value;
@@ -56,6 +75,7 @@ typedef struct
 	bool visible;
 	bool timer_registered;
 	Upl_Input input;
+	Upl_Ime ime;
 	Upl_WidgetDrag drag;
 }
 Upl_Gui;
@@ -195,3 +215,9 @@ static void upl__input_set_shift(Upl_Plugin *plugin, bool down);
 static void upl__input_key(Upl_Plugin *plugin, Upl_Key key, bool down, bool repeat);
 static void upl__input_text(Upl_Plugin *plugin, uint32_t codepoint);
 static void upl__input_focus(Upl_Plugin *plugin, bool focused);
+
+static void upl__ime_clear_composition(Upl_Plugin *plugin);
+static void upl__ime_push_clause(Upl_Plugin *plugin, int32_t start, int32_t end, bool target);
+static void upl__ime_platform_set_mode(Upl_Plugin *plugin, Upl_ImeMode mode);
+static void upl__ime_platform_cancel(Upl_Plugin *plugin);
+static void upl__ime_platform_apply_area(Upl_Plugin *plugin);

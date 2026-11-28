@@ -22,6 +22,8 @@ typedef struct
 	NSView *view;
 	CFRunLoopTimerRef timer;
 	NSTrackingArea *tracking_area;
+	NSUInteger marked_length;
+	bool ime_handled;
 }
 Upl_CocoaWindow;
 
@@ -141,25 +143,15 @@ static Upl_Key upl__cocoa_key(unsigned short code)
 	return code < 128 ? keys[code] : UPL_KEY_NONE;
 }
 
-static void upl__cocoa_key_down(id self, SEL cmd, NSEvent *event)
+static void upl__cocoa_emit_text(Upl_Plugin *plugin, NSString *text)
 {
-	(void)cmd;
-	Upl_Plugin *plugin = upl__cocoa_plugin(self);
-	if (!plugin)
-		return;
-
-	upl__input_key(plugin, upl__cocoa_key([event keyCode]), true, [event isARepeat]);
-	if ([event modifierFlags] & NSEventModifierFlagCommand)
-		return;
-
-	NSString *characters = [event characters];
-	const NSUInteger length = [characters length];
+	const NSUInteger length = [text length];
 	for (NSUInteger i = 0; i < length; i++)
 	{
-		uint32_t codepoint = [characters characterAtIndex:i];
+		uint32_t codepoint = [text characterAtIndex:i];
 		if (codepoint >= 0xD800 && codepoint <= 0xDBFF && i + 1 < length)
 		{
-			const uint32_t low = [characters characterAtIndex:i + 1];
+			const uint32_t low = [text characterAtIndex:i + 1];
 			if (low >= 0xDC00 && low <= 0xDFFF)
 			{
 				codepoint = 0x10000 + ((codepoint - 0xD800) << 10) + (low - 0xDC00);
@@ -169,6 +161,231 @@ static void upl__cocoa_key_down(id self, SEL cmd, NSEvent *event)
 
 		upl__input_text(plugin, codepoint);
 	}
+}
+
+static void upl__cocoa_key_down(id self, SEL cmd, NSEvent *event)
+{
+	(void)cmd;
+	Upl_Plugin *plugin = upl__cocoa_plugin(self);
+	if (!plugin || !plugin->gui.window)
+		return;
+
+	Upl_CocoaWindow *window = (Upl_CocoaWindow *)plugin->gui.window;
+	const bool text_mode = plugin->gui.ime.mode == UPL_IME_MODE_TEXT;
+	const bool was_composing = text_mode && window->marked_length > 0;
+	if (!was_composing)
+		upl__input_key(plugin, upl__cocoa_key([event keyCode]), true, [event isARepeat]);
+
+	if ([event modifierFlags] & NSEventModifierFlagCommand)
+		return;
+
+	if (text_mode)
+	{
+		window->ime_handled = false;
+		[(NSView *)self interpretKeyEvents:@[event]];
+		if (window->ime_handled || was_composing)
+			return;
+	}
+
+	upl__cocoa_emit_text(plugin, [event characters]);
+}
+
+static int32_t upl__cocoa_utf8_offset(NSString *string, NSUInteger utf16_index)
+{
+	const NSUInteger length = [string length];
+	if (utf16_index > length)
+		utf16_index = length;
+
+	if (utf16_index > 0 && utf16_index < length)
+		utf16_index = [string rangeOfComposedCharacterSequenceAtIndex:utf16_index].location;
+
+	return (int32_t)[[string substringToIndex:utf16_index] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+}
+
+static void upl__cocoa_ime_set_composition(Upl_Plugin *plugin, NSAttributedString *text, NSRange selection)
+{
+	Upl_CocoaWindow *window = (Upl_CocoaWindow *)plugin->gui.window;
+	Upl_Ime *ime = &plugin->gui.ime;
+	NSString *string = [text string];
+	upl__ime_clear_composition(plugin);
+	window->marked_length = [string length];
+	if ([string length] == 0)
+		return;
+
+	const char *utf8 = [string UTF8String];
+	int32_t length = (int32_t)strlen(utf8);
+	if (length >= UPL_IME_MAX_TEXT)
+	{
+		length = UPL_IME_MAX_TEXT - 1;
+		while (length > 0 && upl_utf8_is_continuation(utf8[length]))
+			length--;
+	}
+
+	memcpy(ime->text, utf8, (size_t)length);
+	ime->text[length] = '\0';
+	ime->length = length;
+	ime->composing = true;
+
+	const int32_t cursor = upl__cocoa_utf8_offset(string, NSMaxRange(selection));
+	ime->cursor = cursor < length ? cursor : length;
+
+	[text enumerateAttribute:NSMarkedClauseSegmentAttributeName inRange:NSMakeRange(0, [string length]) options:0 usingBlock:^(id value, NSRange range, BOOL *stop)
+	{
+		(void)value;
+		(void)stop;
+		int32_t start = upl__cocoa_utf8_offset(string, range.location);
+		int32_t end = upl__cocoa_utf8_offset(string, NSMaxRange(range));
+		if (start > length)
+			start = length;
+		if (end > length)
+			end = length;
+
+		const bool target = selection.length > 0 && NSIntersectionRange(range, selection).length > 0;
+		upl__ime_push_clause(plugin, start, end, target);
+	}];
+}
+
+static BOOL upl__cocoa_has_marked_text(id self, SEL cmd)
+{
+	(void)cmd;
+	Upl_Plugin *plugin = upl__cocoa_plugin(self);
+	return plugin && plugin->gui.window && ((Upl_CocoaWindow *)plugin->gui.window)->marked_length > 0;
+}
+
+static NSRange upl__cocoa_marked_range(id self, SEL cmd)
+{
+	(void)cmd;
+	Upl_Plugin *plugin = upl__cocoa_plugin(self);
+	const NSUInteger length = plugin && plugin->gui.window ? ((Upl_CocoaWindow *)plugin->gui.window)->marked_length : 0;
+	return length > 0 ? NSMakeRange(0, length) : NSMakeRange(NSNotFound, 0);
+}
+
+static NSRange upl__cocoa_selected_range(id self, SEL cmd)
+{
+	(void)self;
+	(void)cmd;
+	return NSMakeRange(NSNotFound, 0);
+}
+
+static void upl__cocoa_set_marked_text(id self, SEL cmd, id string, NSRange selected_range, NSRange replacement_range)
+{
+	(void)cmd;
+	(void)replacement_range;
+	Upl_Plugin *plugin = upl__cocoa_plugin(self);
+	if (!plugin || !plugin->gui.window)
+		return;
+
+	NSAttributedString *text = [string isKindOfClass:[NSAttributedString class]] ? [string retain] : [[NSAttributedString alloc] initWithString:string];
+	upl__cocoa_ime_set_composition(plugin, text, selected_range);
+	[text release];
+	((Upl_CocoaWindow *)plugin->gui.window)->ime_handled = true;
+}
+
+static void upl__cocoa_unmark_text(id self, SEL cmd)
+{
+	(void)cmd;
+	Upl_Plugin *plugin = upl__cocoa_plugin(self);
+	if (!plugin || !plugin->gui.window)
+		return;
+
+	((Upl_CocoaWindow *)plugin->gui.window)->marked_length = 0;
+	upl__ime_clear_composition(plugin);
+}
+
+static NSArray *upl__cocoa_valid_attributes(id self, SEL cmd)
+{
+	(void)self;
+	(void)cmd;
+	return @[];
+}
+
+static NSAttributedString *upl__cocoa_attributed_substring(id self, SEL cmd, NSRange range, NSRangePointer actual_range)
+{
+	(void)self;
+	(void)cmd;
+	(void)range;
+	(void)actual_range;
+	return nil;
+}
+
+static void upl__cocoa_insert_text(id self, SEL cmd, id string, NSRange replacement_range)
+{
+	(void)cmd;
+	(void)replacement_range;
+	Upl_Plugin *plugin = upl__cocoa_plugin(self);
+	if (!plugin || !plugin->gui.window)
+		return;
+
+	Upl_CocoaWindow *window = (Upl_CocoaWindow *)plugin->gui.window;
+	window->marked_length = 0;
+	upl__ime_clear_composition(plugin);
+	upl__cocoa_emit_text(plugin, [string isKindOfClass:[NSAttributedString class]] ? [string string] : string);
+	window->ime_handled = true;
+}
+
+static NSUInteger upl__cocoa_character_index(id self, SEL cmd, NSPoint point)
+{
+	(void)self;
+	(void)cmd;
+	(void)point;
+	return 0;
+}
+
+static NSRect upl__cocoa_first_rect(id self, SEL cmd, NSRange range, NSRangePointer actual_range)
+{
+	(void)cmd;
+	(void)range;
+	(void)actual_range;
+	Upl_Plugin *plugin = upl__cocoa_plugin(self);
+	if (!plugin)
+		return NSZeroRect;
+
+	const Upl_Ime *ime = &plugin->gui.ime;
+	const float scale = plugin->gui.scale > 0.0f ? plugin->gui.scale : 1.0f;
+	const NSRect area = NSMakeRect((ime->area_x + ime->caret_x) / scale, ime->area_y / scale, 1.0, ime->area_height / scale);
+	NSView *view = (NSView *)self;
+	return [[view window] convertRectToScreen:[view convertRect:area toView:nil]];
+}
+
+static void upl__cocoa_do_command(id self, SEL cmd, SEL selector)
+{
+	(void)self;
+	(void)cmd;
+	(void)selector;
+}
+
+static void upl__ime_platform_apply_area(Upl_Plugin *plugin)
+{
+	Upl_CocoaWindow *window = (Upl_CocoaWindow *)plugin->gui.window;
+	[[window->view inputContext] invalidateCharacterCoordinates];
+}
+
+static void upl__ime_platform_cancel(Upl_Plugin *plugin)
+{
+	Upl_CocoaWindow *window = (Upl_CocoaWindow *)plugin->gui.window;
+	if (window->marked_length > 0)
+		[[window->view inputContext] discardMarkedText];
+
+	window->marked_length = 0;
+}
+
+static void upl__ime_platform_set_mode(Upl_Plugin *plugin, Upl_ImeMode mode)
+{
+	if (mode == UPL_IME_MODE_TEXT)
+		upl__ime_platform_apply_area(plugin);
+	else
+		upl__ime_platform_cancel(plugin);
+}
+
+static void upl__cocoa_add_text_input_method(Class view_class, SEL selector, IMP implementation)
+{
+	Protocol *protocol = @protocol(NSTextInputClient);
+	struct objc_method_description description = protocol_getMethodDescription(protocol, selector, YES, YES);
+	if (!description.types)
+		description = protocol_getMethodDescription(protocol, selector, NO, YES);
+
+	if (description.types)
+		class_addMethod(view_class, selector, implementation, description.types);
 }
 
 static void upl__cocoa_key_up(id self, SEL cmd, NSEvent *event)
@@ -323,6 +540,18 @@ static bool upl__cocoa_register_class(void)
 	class_addMethod(view_class, @selector(keyDown:), (IMP)upl__cocoa_key_down, "v@:@");
 	class_addMethod(view_class, @selector(keyUp:), (IMP)upl__cocoa_key_up, "v@:@");
 	class_addMethod(view_class, @selector(flagsChanged:), (IMP)upl__cocoa_flags_changed, "v@:@");
+	class_addProtocol(view_class, @protocol(NSTextInputClient));
+	upl__cocoa_add_text_input_method(view_class, @selector(hasMarkedText), (IMP)upl__cocoa_has_marked_text);
+	upl__cocoa_add_text_input_method(view_class, @selector(markedRange), (IMP)upl__cocoa_marked_range);
+	upl__cocoa_add_text_input_method(view_class, @selector(selectedRange), (IMP)upl__cocoa_selected_range);
+	upl__cocoa_add_text_input_method(view_class, @selector(setMarkedText:selectedRange:replacementRange:), (IMP)upl__cocoa_set_marked_text);
+	upl__cocoa_add_text_input_method(view_class, @selector(unmarkText), (IMP)upl__cocoa_unmark_text);
+	upl__cocoa_add_text_input_method(view_class, @selector(validAttributesForMarkedText), (IMP)upl__cocoa_valid_attributes);
+	upl__cocoa_add_text_input_method(view_class, @selector(attributedSubstringForProposedRange:actualRange:), (IMP)upl__cocoa_attributed_substring);
+	upl__cocoa_add_text_input_method(view_class, @selector(insertText:replacementRange:), (IMP)upl__cocoa_insert_text);
+	upl__cocoa_add_text_input_method(view_class, @selector(characterIndexForPoint:), (IMP)upl__cocoa_character_index);
+	upl__cocoa_add_text_input_method(view_class, @selector(firstRectForCharacterRange:actualRange:), (IMP)upl__cocoa_first_rect);
+	upl__cocoa_add_text_input_method(view_class, @selector(doCommandBySelector:), (IMP)upl__cocoa_do_command);
 	class_addMethod(view_class, @selector(drawRect:), (IMP)upl__cocoa_draw_rect, "v@:{CGRect={CGPoint=dd}{CGSize=dd}}");
 	class_addMethod(view_class, @selector(mouseMoved:), (IMP)upl__cocoa_mouse_moved, "v@:@");
 	class_addMethod(view_class, @selector(mouseDragged:), (IMP)upl__cocoa_mouse_moved, "v@:@");
@@ -405,6 +634,9 @@ static void upl__window_destroy(Upl_Plugin *plugin)
 		[window->view removeTrackingArea:window->tracking_area];
 		[window->tracking_area release];
 	}
+
+	if (window->marked_length > 0)
+		[[window->view inputContext] discardMarkedText];
 
 	upl__cocoa_set_plugin(window->view, NULL);
 	[window->view removeFromSuperview];

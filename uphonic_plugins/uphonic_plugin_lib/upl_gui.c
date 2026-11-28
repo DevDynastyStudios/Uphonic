@@ -291,6 +291,112 @@ bool upl_keyboard_focused(void)
 	return input && input->focused;
 }
 
+static void upl__ime_clear_composition(Upl_Plugin *plugin)
+{
+	Upl_Ime *ime = &plugin->gui.ime;
+	ime->composing = false;
+	ime->text[0] = '\0';
+	ime->length = 0;
+	ime->cursor = 0;
+	ime->clause_count = 0;
+	upl__gui_mark_dirty(plugin);
+}
+
+static void upl__ime_push_clause(Upl_Plugin *plugin, int32_t start, int32_t end, bool target)
+{
+	Upl_Ime *ime = &plugin->gui.ime;
+	if (end <= start)
+		return;
+
+	if (ime->clause_count == UPL_IME_MAX_CLAUSES)
+	{
+		Upl_ImeClause *last = &ime->clauses[UPL_IME_MAX_CLAUSES - 1];
+		last->end = end;
+		last->target = last->target || target;
+		return;
+	}
+
+	ime->clauses[ime->clause_count++] = (Upl_ImeClause) { .start = start, .end = end, .target = target };
+}
+
+void upl_ime_set_mode(Upl_ImeMode mode)
+{
+	Upl_Plugin *plugin = upl__gui_state.current;
+	if (!plugin || plugin->gui.ime.mode == mode)
+		return;
+
+	plugin->gui.ime.mode = mode;
+	if (mode != UPL_IME_MODE_TEXT)
+		upl__ime_clear_composition(plugin);
+
+	if (plugin->gui.window)
+		upl__ime_platform_set_mode(plugin, mode);
+}
+
+Upl_ImeMode upl_ime_get_mode(void)
+{
+	Upl_Plugin *plugin = upl__gui_state.current;
+	return plugin ? plugin->gui.ime.mode : UPL_IME_MODE_OFF;
+}
+
+void upl_ime_set_area(int32_t x, int32_t y, int32_t width, int32_t height, int32_t caret_x)
+{
+	Upl_Plugin *plugin = upl__gui_state.current;
+	if (!plugin)
+		return;
+
+	Upl_Ime *ime = &plugin->gui.ime;
+	if (ime->area_x == x && ime->area_y == y && ime->area_width == width && ime->area_height == height && ime->caret_x == caret_x)
+		return;
+
+	ime->area_x = x;
+	ime->area_y = y;
+	ime->area_width = width;
+	ime->area_height = height;
+	ime->caret_x = caret_x;
+	if (plugin->gui.window)
+		upl__ime_platform_apply_area(plugin);
+}
+
+bool upl_ime_get_composition(Upl_ImeComposition *out)
+{
+	Upl_Plugin *plugin = upl__gui_state.current;
+	if (!plugin)
+		return false;
+
+	Upl_Ime *ime = &plugin->gui.ime;
+	if (ime->mode != UPL_IME_MODE_TEXT || ime->length <= 0)
+		return false;
+
+	if (ime->clause_count == 0)
+		upl__ime_push_clause(plugin, 0, ime->length, false);
+
+	if (out)
+	{
+		*out = (Upl_ImeComposition) {
+			.text = ime->text,
+			.length = ime->length,
+			.cursor = ime->cursor,
+			.clauses = ime->clauses,
+			.clause_count = ime->clause_count
+		};
+	}
+
+	return true;
+}
+
+void upl_ime_cancel(void)
+{
+	Upl_Plugin *plugin = upl__gui_state.current;
+	if (!plugin)
+		return;
+
+	if (plugin->gui.window)
+		upl__ime_platform_cancel(plugin);
+
+	upl__ime_clear_composition(plugin);
+}
+
 const char *upl_key_name(Upl_Key key)
 {
 	switch (key)
@@ -414,6 +520,7 @@ static void upl__gui_create(Upl_Plugin *plugin)
 
 	gui->drag.param = -1;
 	gui->input = (Upl_Input) { 0 };
+	gui->ime = (Upl_Ime) { 0 };
 	gui->created = true;
 	upl__gui_update_size(plugin);
 }

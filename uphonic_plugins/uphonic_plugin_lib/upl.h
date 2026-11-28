@@ -266,6 +266,33 @@ Upl_String;
 #	define UPL_KEY_ALT_NAME "Alt"
 #endif
 
+typedef uint8_t Upl_ImeMode;
+enum
+{
+	UPL_IME_MODE_OFF,
+	UPL_IME_MODE_TEXT,
+	UPL_IME_MODE_NUMBER,
+	UPL_IME_MODE_PASSWORD
+};
+
+typedef struct
+{
+	int32_t start;
+	int32_t end;
+	bool target;
+}
+Upl_ImeClause;
+
+typedef struct
+{
+	const char *text;
+	int32_t length;
+	int32_t cursor;
+	const Upl_ImeClause *clauses;
+	int32_t clause_count;
+}
+Upl_ImeComposition;
+
 typedef uint8_t Upl_TextDirection;
 enum
 {
@@ -396,6 +423,12 @@ bool upl_key_released(Upl_Key key);
 const char *upl_key_name(Upl_Key key);
 const char *upl_text_input(void);
 bool upl_keyboard_focused(void);
+
+void upl_ime_set_mode(Upl_ImeMode mode);
+Upl_ImeMode upl_ime_get_mode(void);
+void upl_ime_set_area(int32_t x, int32_t y, int32_t width, int32_t height, int32_t caret_x);
+bool upl_ime_get_composition(Upl_ImeComposition *out);
+void upl_ime_cancel(void);
 
 bool upl_open_file_dialog(Upl_Plugin *plugin, const Upl_FileDialog *dialog, Upl_FileDialogCallback callback, void *user_data);
 
