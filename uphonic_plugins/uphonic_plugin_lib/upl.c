@@ -1,4 +1,6 @@
+#include <ctype.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +31,8 @@
 	#include "platform/upl_platform_x11.c"
 #endif
 
+#include "upl_string.c"
+#include "upl_localization.c"
 #include "upl_renderer.c"
 #include "upl_gui.c"
 #include "upl_clap.c"

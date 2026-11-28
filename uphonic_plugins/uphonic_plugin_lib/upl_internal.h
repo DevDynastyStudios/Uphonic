@@ -8,6 +8,7 @@
 #define UPL_ATLAS_SIZE				512
 #define UPL_DOUBLE_CLICK_TIME		0.35
 #define UPL_DOUBLE_CLICK_DISTANCE	4
+#define UPL_TEXT_INPUT_SIZE			64
 
 typedef struct
 {
@@ -23,6 +24,13 @@ typedef struct
 	double last_click_time[UPL_MOUSE_BUTTON_COUNT];
 	int32_t last_click_x;
 	int32_t last_click_y;
+	bool focused;
+	bool key_down[UPL_KEY_COUNT];
+	bool key_pressed[UPL_KEY_COUNT];
+	bool key_repeated[UPL_KEY_COUNT];
+	bool key_released[UPL_KEY_COUNT];
+	char text[UPL_TEXT_INPUT_SIZE];
+	uint32_t text_length;
 }
 Upl_Input;
 
@@ -164,3 +172,6 @@ static void upl__input_mouse_button(Upl_Plugin *plugin, Upl_MouseButton button, 
 static void upl__input_mouse_wheel(Upl_Plugin *plugin, float delta);
 static void upl__input_mouse_leave(Upl_Plugin *plugin);
 static void upl__input_set_shift(Upl_Plugin *plugin, bool down);
+static void upl__input_key(Upl_Plugin *plugin, Upl_Key key, bool down, bool repeat);
+static void upl__input_text(Upl_Plugin *plugin, uint32_t codepoint);
+static void upl__input_focus(Upl_Plugin *plugin, bool focused);

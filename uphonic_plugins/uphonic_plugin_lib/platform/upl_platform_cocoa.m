@@ -7,6 +7,15 @@
 #define UPL_USE_HOST_TIMER 0
 #define UPL_WINDOW_LOGICAL_SIZE 1
 
+#define UPL_COCOA_DEVICE_LCTRL	0x00000001
+#define UPL_COCOA_DEVICE_LSHIFT	0x00000002
+#define UPL_COCOA_DEVICE_RSHIFT	0x00000004
+#define UPL_COCOA_DEVICE_LCMD	0x00000008
+#define UPL_COCOA_DEVICE_RCMD	0x00000010
+#define UPL_COCOA_DEVICE_LALT	0x00000020
+#define UPL_COCOA_DEVICE_RALT	0x00000040
+#define UPL_COCOA_DEVICE_RCTRL	0x00002000
+
 typedef struct
 {
 	NSView *view;
@@ -66,8 +75,125 @@ static void upl__cocoa_button(id view, NSEvent *event, Upl_MouseButton button, b
 {
 	upl__cocoa_mouse(view, event);
 	Upl_Plugin *plugin = upl__cocoa_plugin(view);
+	if (!plugin)
+		return;
+
+	if (down)
+		[[(NSView *)view window] makeFirstResponder:(NSView *)view];
+
+	upl__input_mouse_button(plugin, button, down);
+}
+
+static Upl_Key upl__cocoa_key(unsigned short code)
+{
+	static const Upl_Key keys[128] = {
+		[0x00] = UPL_KEY_A, [0x01] = UPL_KEY_S, [0x02] = UPL_KEY_D, [0x03] = UPL_KEY_F,
+		[0x04] = UPL_KEY_H, [0x05] = UPL_KEY_G, [0x06] = UPL_KEY_Z, [0x07] = UPL_KEY_X,
+		[0x08] = UPL_KEY_C, [0x09] = UPL_KEY_V, [0x0B] = UPL_KEY_B, [0x0C] = UPL_KEY_Q,
+		[0x0D] = UPL_KEY_W, [0x0E] = UPL_KEY_E, [0x0F] = UPL_KEY_R, [0x10] = UPL_KEY_Y,
+		[0x11] = UPL_KEY_T, [0x12] = UPL_KEY_1, [0x13] = UPL_KEY_2, [0x14] = UPL_KEY_3,
+		[0x15] = UPL_KEY_4, [0x16] = UPL_KEY_6, [0x17] = UPL_KEY_5, [0x18] = UPL_KEY_EQUAL,
+		[0x19] = UPL_KEY_9, [0x1A] = UPL_KEY_7, [0x1B] = UPL_KEY_MINUS, [0x1C] = UPL_KEY_8,
+		[0x1D] = UPL_KEY_0, [0x1E] = UPL_KEY_RBRACKET, [0x1F] = UPL_KEY_O, [0x20] = UPL_KEY_U,
+		[0x21] = UPL_KEY_LBRACKET, [0x22] = UPL_KEY_I, [0x23] = UPL_KEY_P, [0x24] = UPL_KEY_ENTER,
+		[0x25] = UPL_KEY_L, [0x26] = UPL_KEY_J, [0x27] = UPL_KEY_APOSTROPHE, [0x28] = UPL_KEY_K,
+		[0x29] = UPL_KEY_SEMICOLON, [0x2A] = UPL_KEY_BACKSLASH, [0x2B] = UPL_KEY_COMMA, [0x2C] = UPL_KEY_SLASH,
+		[0x2D] = UPL_KEY_N, [0x2E] = UPL_KEY_M, [0x2F] = UPL_KEY_PERIOD, [0x30] = UPL_KEY_TAB,
+		[0x31] = UPL_KEY_SPACE, [0x32] = UPL_KEY_GRAVE, [0x33] = UPL_KEY_BACKSPACE, [0x35] = UPL_KEY_ESCAPE,
+		[0x36] = UPL_KEY_RSUPER, [0x37] = UPL_KEY_LSUPER, [0x38] = UPL_KEY_LSHIFT, [0x39] = UPL_KEY_CAPITAL,
+		[0x3A] = UPL_KEY_LALT, [0x3B] = UPL_KEY_LCONTROL, [0x3C] = UPL_KEY_RSHIFT, [0x3D] = UPL_KEY_RALT,
+		[0x3E] = UPL_KEY_RCONTROL, [0x40] = UPL_KEY_F17, [0x41] = UPL_KEY_DECIMAL, [0x43] = UPL_KEY_MULTIPLY,
+		[0x45] = UPL_KEY_ADD, [0x47] = UPL_KEY_NUMLOCK, [0x4B] = UPL_KEY_DIVIDE, [0x4C] = UPL_KEY_ENTER,
+		[0x4E] = UPL_KEY_SUBTRACT, [0x4F] = UPL_KEY_F18, [0x50] = UPL_KEY_F19, [0x51] = UPL_KEY_NUMPAD_EQUAL,
+		[0x52] = UPL_KEY_NUMPAD0, [0x53] = UPL_KEY_NUMPAD1, [0x54] = UPL_KEY_NUMPAD2, [0x55] = UPL_KEY_NUMPAD3,
+		[0x56] = UPL_KEY_NUMPAD4, [0x57] = UPL_KEY_NUMPAD5, [0x58] = UPL_KEY_NUMPAD6, [0x59] = UPL_KEY_NUMPAD7,
+		[0x5A] = UPL_KEY_F20, [0x5B] = UPL_KEY_NUMPAD8, [0x5C] = UPL_KEY_NUMPAD9, [0x60] = UPL_KEY_F5,
+		[0x61] = UPL_KEY_F6, [0x62] = UPL_KEY_F7, [0x63] = UPL_KEY_F3, [0x64] = UPL_KEY_F8,
+		[0x65] = UPL_KEY_F9, [0x67] = UPL_KEY_F11, [0x69] = UPL_KEY_F13, [0x6A] = UPL_KEY_F16,
+		[0x6B] = UPL_KEY_F14, [0x6D] = UPL_KEY_F10, [0x6F] = UPL_KEY_F12, [0x71] = UPL_KEY_F15,
+		[0x72] = UPL_KEY_INSERT, [0x73] = UPL_KEY_HOME, [0x74] = UPL_KEY_PAGE_UP, [0x75] = UPL_KEY_DELETE,
+		[0x76] = UPL_KEY_F4, [0x77] = UPL_KEY_END, [0x78] = UPL_KEY_F2, [0x79] = UPL_KEY_PAGE_DOWN,
+		[0x7A] = UPL_KEY_F1, [0x7B] = UPL_KEY_LEFT, [0x7C] = UPL_KEY_RIGHT, [0x7D] = UPL_KEY_DOWN,
+		[0x7E] = UPL_KEY_UP
+	};
+
+	return code < 128 ? keys[code] : UPL_KEY_NONE;
+}
+
+static void upl__cocoa_key_down(id self, SEL cmd, NSEvent *event)
+{
+	(void)cmd;
+	Upl_Plugin *plugin = upl__cocoa_plugin(self);
+	if (!plugin)
+		return;
+
+	upl__input_key(plugin, upl__cocoa_key([event keyCode]), true, [event isARepeat]);
+	if ([event modifierFlags] & NSEventModifierFlagCommand)
+		return;
+
+	NSString *characters = [event characters];
+	const NSUInteger length = [characters length];
+	for (NSUInteger i = 0; i < length; i++)
+	{
+		uint32_t codepoint = [characters characterAtIndex:i];
+		if (codepoint >= 0xD800 && codepoint <= 0xDBFF && i + 1 < length)
+		{
+			const uint32_t low = [characters characterAtIndex:i + 1];
+			if (low >= 0xDC00 && low <= 0xDFFF)
+			{
+				codepoint = 0x10000 + ((codepoint - 0xD800) << 10) + (low - 0xDC00);
+				i++;
+			}
+		}
+
+		upl__input_text(plugin, codepoint);
+	}
+}
+
+static void upl__cocoa_key_up(id self, SEL cmd, NSEvent *event)
+{
+	(void)cmd;
+	Upl_Plugin *plugin = upl__cocoa_plugin(self);
 	if (plugin)
-		upl__input_mouse_button(plugin, button, down);
+		upl__input_key(plugin, upl__cocoa_key([event keyCode]), false, false);
+}
+
+static void upl__cocoa_flags_changed(id self, SEL cmd, NSEvent *event)
+{
+	(void)cmd;
+	Upl_Plugin *plugin = upl__cocoa_plugin(self);
+	if (!plugin)
+		return;
+
+	const NSUInteger flags = [event modifierFlags];
+	upl__input_key(plugin, UPL_KEY_LSHIFT, (flags & UPL_COCOA_DEVICE_LSHIFT) != 0, false);
+	upl__input_key(plugin, UPL_KEY_RSHIFT, (flags & UPL_COCOA_DEVICE_RSHIFT) != 0, false);
+	upl__input_key(plugin, UPL_KEY_LCONTROL, (flags & UPL_COCOA_DEVICE_LCTRL) != 0, false);
+	upl__input_key(plugin, UPL_KEY_RCONTROL, (flags & UPL_COCOA_DEVICE_RCTRL) != 0, false);
+	upl__input_key(plugin, UPL_KEY_LALT, (flags & UPL_COCOA_DEVICE_LALT) != 0, false);
+	upl__input_key(plugin, UPL_KEY_RALT, (flags & UPL_COCOA_DEVICE_RALT) != 0, false);
+	upl__input_key(plugin, UPL_KEY_LSUPER, (flags & UPL_COCOA_DEVICE_LCMD) != 0, false);
+	upl__input_key(plugin, UPL_KEY_RSUPER, (flags & UPL_COCOA_DEVICE_RCMD) != 0, false);
+}
+
+static BOOL upl__cocoa_become_first_responder(id self, SEL cmd)
+{
+	(void)cmd;
+	Upl_Plugin *plugin = upl__cocoa_plugin(self);
+	if (plugin)
+		upl__input_focus(plugin, true);
+
+	return YES;
+}
+
+static BOOL upl__cocoa_resign_first_responder(id self, SEL cmd)
+{
+	(void)cmd;
+	Upl_Plugin *plugin = upl__cocoa_plugin(self);
+	if (plugin)
+		upl__input_focus(plugin, false);
+
+	return YES;
 }
 
 static BOOL upl__cocoa_yes(id self, SEL cmd)
@@ -170,6 +296,12 @@ static bool upl__cocoa_register_class(void)
 	class_addMethod(view_class, @selector(isFlipped), (IMP)upl__cocoa_yes, "c@:");
 	class_addMethod(view_class, @selector(isOpaque), (IMP)upl__cocoa_yes, "c@:");
 	class_addMethod(view_class, @selector(acceptsFirstMouse:), (IMP)upl__cocoa_accepts_first_mouse, "c@:@");
+	class_addMethod(view_class, @selector(acceptsFirstResponder), (IMP)upl__cocoa_yes, "c@:");
+	class_addMethod(view_class, @selector(becomeFirstResponder), (IMP)upl__cocoa_become_first_responder, "c@:");
+	class_addMethod(view_class, @selector(resignFirstResponder), (IMP)upl__cocoa_resign_first_responder, "c@:");
+	class_addMethod(view_class, @selector(keyDown:), (IMP)upl__cocoa_key_down, "v@:@");
+	class_addMethod(view_class, @selector(keyUp:), (IMP)upl__cocoa_key_up, "v@:@");
+	class_addMethod(view_class, @selector(flagsChanged:), (IMP)upl__cocoa_flags_changed, "v@:@");
 	class_addMethod(view_class, @selector(drawRect:), (IMP)upl__cocoa_draw_rect, "v@:{CGRect={CGPoint=dd}{CGSize=dd}}");
 	class_addMethod(view_class, @selector(mouseMoved:), (IMP)upl__cocoa_mouse_moved, "v@:@");
 	class_addMethod(view_class, @selector(mouseDragged:), (IMP)upl__cocoa_mouse_moved, "v@:@");

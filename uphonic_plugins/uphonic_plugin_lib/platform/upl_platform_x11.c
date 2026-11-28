@@ -1,5 +1,7 @@
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <X11/XKBlib.h>
+#include <X11/keysym.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -14,6 +16,7 @@
 
 #define UPL_X11_DIALOG_PATH_SIZE 4096
 #define UPL_X11_DIALOG_TEXT_SIZE 1024
+#define UPL_X11_KEY_TEXT_SIZE 32
 
 extern char **environ;
 
@@ -23,6 +26,8 @@ typedef struct
 	Window window;
 	Colormap colormap;
 	Upl_GlSurface *surface;
+	XIM im;
+	XIC ic;
 }
 Upl_X11Window;
 
@@ -66,7 +71,7 @@ static bool upl__window_create(Upl_Plugin *plugin, const clap_window_t *parent)
 		.background_pixel = 0,
 		.border_pixel = 0,
 		.colormap = colormap,
-		.event_mask = ExposureMask | PointerMotionMask | ButtonPressMask | ButtonReleaseMask | EnterWindowMask | LeaveWindowMask | StructureNotifyMask
+		.event_mask = ExposureMask | PointerMotionMask | ButtonPressMask | ButtonReleaseMask | EnterWindowMask | LeaveWindowMask | StructureNotifyMask | KeyPressMask | KeyReleaseMask | FocusChangeMask
 	};
 
 	const Window handle = XCreateWindow(
@@ -100,6 +105,11 @@ static bool upl__window_create(Upl_Plugin *plugin, const clap_window_t *parent)
 	window->surface = surface;
 	plugin->gui.window = window;
 
+	XkbSetDetectableAutoRepeat(display, True, NULL);
+	window->im = XOpenIM(display, NULL, NULL, NULL);
+	if (window->im)
+		window->ic = XCreateIC(window->im, XNInputStyle, XIMPreeditNothing | XIMStatusNothing, XNClientWindow, handle, XNFocusWindow, handle, NULL);
+
 	if (plugin->gui.visible)
 		XMapWindow(display, handle);
 
@@ -112,6 +122,11 @@ static void upl__window_destroy(Upl_Plugin *plugin)
 	Upl_X11Window *window = (Upl_X11Window *)plugin->gui.window;
 	if (!window)
 		return;
+
+	if (window->ic)
+		XDestroyIC(window->ic);
+	if (window->im)
+		XCloseIM(window->im);
 
 	upl__gl_surface_destroy(window->surface);
 	XDestroyWindow(window->display, window->window);
@@ -160,6 +175,111 @@ static Upl_MouseButton upl__x11_button(unsigned int button)
 	}
 }
 
+static Upl_Key upl__x11_key(KeySym keysym)
+{
+	if (keysym >= XK_a && keysym <= XK_z)
+		return (Upl_Key)(UPL_KEY_A + (keysym - XK_a));
+	if (keysym >= XK_A && keysym <= XK_Z)
+		return (Upl_Key)(UPL_KEY_A + (keysym - XK_A));
+	if (keysym >= XK_0 && keysym <= XK_9)
+		return (Upl_Key)(UPL_KEY_0 + (keysym - XK_0));
+	if (keysym >= XK_KP_0 && keysym <= XK_KP_9)
+		return (Upl_Key)(UPL_KEY_NUMPAD0 + (keysym - XK_KP_0));
+	if (keysym >= XK_F1 && keysym <= XK_F24)
+		return (Upl_Key)(UPL_KEY_F1 + (keysym - XK_F1));
+
+	switch (keysym)
+	{
+		case XK_BackSpace: return UPL_KEY_BACKSPACE;
+		case XK_Tab: case XK_ISO_Left_Tab: return UPL_KEY_TAB;
+		case XK_Return: case XK_KP_Enter: return UPL_KEY_ENTER;
+		case XK_Pause: return UPL_KEY_PAUSE;
+		case XK_Caps_Lock: return UPL_KEY_CAPITAL;
+		case XK_Escape: return UPL_KEY_ESCAPE;
+		case XK_space: return UPL_KEY_SPACE;
+		case XK_Prior: return UPL_KEY_PAGE_UP;
+		case XK_Next: return UPL_KEY_PAGE_DOWN;
+		case XK_End: return UPL_KEY_END;
+		case XK_Home: return UPL_KEY_HOME;
+		case XK_Left: return UPL_KEY_LEFT;
+		case XK_Up: return UPL_KEY_UP;
+		case XK_Right: return UPL_KEY_RIGHT;
+		case XK_Down: return UPL_KEY_DOWN;
+		case XK_Print: return UPL_KEY_PRINT_SCREEN;
+		case XK_Insert: return UPL_KEY_INSERT;
+		case XK_Delete: return UPL_KEY_DELETE;
+		case XK_Help: return UPL_KEY_HELP;
+		case XK_Super_L: return UPL_KEY_LSUPER;
+		case XK_Super_R: return UPL_KEY_RSUPER;
+		case XK_Menu: return UPL_KEY_APPS;
+		case XK_KP_Insert: return UPL_KEY_NUMPAD0;
+		case XK_KP_End: return UPL_KEY_NUMPAD1;
+		case XK_KP_Down: return UPL_KEY_NUMPAD2;
+		case XK_KP_Next: return UPL_KEY_NUMPAD3;
+		case XK_KP_Left: return UPL_KEY_NUMPAD4;
+		case XK_KP_Begin: return UPL_KEY_NUMPAD5;
+		case XK_KP_Right: return UPL_KEY_NUMPAD6;
+		case XK_KP_Home: return UPL_KEY_NUMPAD7;
+		case XK_KP_Up: return UPL_KEY_NUMPAD8;
+		case XK_KP_Prior: return UPL_KEY_NUMPAD9;
+		case XK_KP_Multiply: return UPL_KEY_MULTIPLY;
+		case XK_KP_Add: return UPL_KEY_ADD;
+		case XK_KP_Separator: return UPL_KEY_SEPARATOR;
+		case XK_KP_Subtract: return UPL_KEY_SUBTRACT;
+		case XK_KP_Decimal: case XK_KP_Delete: return UPL_KEY_DECIMAL;
+		case XK_KP_Divide: return UPL_KEY_DIVIDE;
+		case XK_KP_Equal: return UPL_KEY_NUMPAD_EQUAL;
+		case XK_Num_Lock: return UPL_KEY_NUMLOCK;
+		case XK_Scroll_Lock: return UPL_KEY_SCROLL;
+		case XK_Shift_L: return UPL_KEY_LSHIFT;
+		case XK_Shift_R: return UPL_KEY_RSHIFT;
+		case XK_Control_L: return UPL_KEY_LCONTROL;
+		case XK_Control_R: return UPL_KEY_RCONTROL;
+		case XK_Alt_L: case XK_Meta_L: return UPL_KEY_LALT;
+		case XK_Alt_R: case XK_Meta_R: case XK_ISO_Level3_Shift: return UPL_KEY_RALT;
+		case XK_semicolon: return UPL_KEY_SEMICOLON;
+		case XK_apostrophe: return UPL_KEY_APOSTROPHE;
+		case XK_equal: return UPL_KEY_EQUAL;
+		case XK_comma: return UPL_KEY_COMMA;
+		case XK_minus: return UPL_KEY_MINUS;
+		case XK_period: return UPL_KEY_PERIOD;
+		case XK_slash: return UPL_KEY_SLASH;
+		case XK_grave: return UPL_KEY_GRAVE;
+		case XK_bracketleft: return UPL_KEY_LBRACKET;
+		case XK_backslash: return UPL_KEY_BACKSLASH;
+		case XK_bracketright: return UPL_KEY_RBRACKET;
+		default: return UPL_KEY_NONE;
+	}
+}
+
+static void upl__x11_key_text(Upl_Plugin *plugin, Upl_X11Window *window, XKeyEvent *event)
+{
+	char text[UPL_X11_KEY_TEXT_SIZE];
+	KeySym keysym = NoSymbol;
+	int length = 0;
+
+	if (window->ic)
+	{
+		Status status = 0;
+		length = Xutf8LookupString(window->ic, event, text, (int)sizeof(text) - 1, &keysym, &status);
+		if (status != XLookupChars && status != XLookupBoth)
+			length = 0;
+	}
+	else
+	{
+		XLookupString(event, NULL, 0, &keysym, NULL);
+		const uint32_t codepoint = (keysym >= 0x20 && keysym <= 0xFF) ? (uint32_t)keysym : ((keysym & 0xFF000000) == 0x01000000 ? (uint32_t)(keysym & 0x00FFFFFF) : 0);
+		length = codepoint ? (int)upl_utf8_encode(codepoint, text) : 0;
+	}
+
+	for (size_t i = 0; i < (size_t)length;)
+	{
+		uint32_t codepoint;
+		i += upl_utf8_decode(text + i, (size_t)length - i, &codepoint);
+		upl__input_text(plugin, codepoint);
+	}
+}
+
 static void upl__window_poll(Upl_Plugin *plugin)
 {
 	Upl_X11Window *window = (Upl_X11Window *)plugin->gui.window;
@@ -169,9 +289,31 @@ static void upl__window_poll(Upl_Plugin *plugin)
 	{
 		XEvent event;
 		XNextEvent(window->display, &event);
+		if (XFilterEvent(&event, None))
+			continue;
 
 		switch (event.type)
 		{
+			case KeyPress:
+			case KeyRelease:
+			{
+				const bool down = event.type == KeyPress;
+				const Upl_Key key = upl__x11_key(XLookupKeysym(&event.xkey, 0));
+				upl__input_key(plugin, key, down, down && plugin->gui.input.key_down[key]);
+				if (down)
+					upl__x11_key_text(plugin, window, &event.xkey);
+				break;
+			}
+			case FocusIn:
+				if (window->ic)
+					XSetICFocus(window->ic);
+				upl__input_focus(plugin, true);
+				break;
+			case FocusOut:
+				if (window->ic)
+					XUnsetICFocus(window->ic);
+				upl__input_focus(plugin, false);
+				break;
 			case Expose:
 				expose = true;
 				break;
@@ -198,6 +340,9 @@ static void upl__window_poll(Upl_Plugin *plugin)
 						upl__input_mouse_wheel(plugin, event.xbutton.button == Button4 ? 1.0f : -1.0f);
 					break;
 				}
+
+				if (down)
+					XSetInputFocus(window->display, window->window, RevertToParent, event.xbutton.time);
 
 				upl__input_mouse_button(plugin, upl__x11_button(event.xbutton.button), down);
 				break;

@@ -22,6 +22,7 @@ typedef struct
 	HWND hwnd;
 	Upl_D2DSurface *surface;
 	bool tracking_leave;
+	wchar_t high_surrogate;
 }
 Upl_Win32Window;
 
@@ -70,9 +71,49 @@ static void upl__win32_button(Upl_Plugin *plugin, HWND hwnd, LPARAM lparam, WPAR
 	upl__input_mouse_button(plugin, button, down);
 
 	if (down)
+	{
+		SetFocus(hwnd);
 		SetCapture(hwnd);
+	}
 	else if (!(wparam & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON)))
 		ReleaseCapture();
+}
+
+static Upl_Key upl__win32_key(WPARAM wparam, LPARAM lparam)
+{
+	const bool extended = (lparam & (1 << 24)) != 0;
+	switch (wparam)
+	{
+		case VK_SHIFT:
+			return MapVirtualKeyW((UINT)(lparam >> 16) & 0xFF, MAPVK_VSC_TO_VK_EX) == VK_RSHIFT ? UPL_KEY_RSHIFT : UPL_KEY_LSHIFT;
+		case VK_CONTROL:
+			return extended ? UPL_KEY_RCONTROL : UPL_KEY_LCONTROL;
+		case VK_MENU:
+			return extended ? UPL_KEY_RALT : UPL_KEY_LALT;
+		default:
+			return wparam < UPL_KEY_COUNT ? (Upl_Key)wparam : UPL_KEY_NONE;
+	}
+}
+
+static void upl__win32_char(Upl_Plugin *plugin, Upl_Win32Window *window, wchar_t unit)
+{
+	if (unit >= 0xD800 && unit <= 0xDBFF)
+	{
+		window->high_surrogate = unit;
+		return;
+	}
+
+	uint32_t codepoint = unit;
+	if (unit >= 0xDC00 && unit <= 0xDFFF)
+	{
+		if (!window->high_surrogate)
+			return;
+
+		codepoint = 0x10000 + (((uint32_t)window->high_surrogate - 0xD800) << 10) + ((uint32_t)unit - 0xDC00);
+	}
+
+	window->high_surrogate = 0;
+	upl__input_text(plugin, codepoint);
 }
 
 static LRESULT CALLBACK upl__win32_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
@@ -142,6 +183,30 @@ static LRESULT CALLBACK upl__win32_proc(HWND hwnd, UINT message, WPARAM wparam, 
 		case WM_MOUSEWHEEL:
 			upl__input_set_shift(plugin, (GET_KEYSTATE_WPARAM(wparam) & MK_SHIFT) != 0);
 			upl__input_mouse_wheel(plugin, (float)GET_WHEEL_DELTA_WPARAM(wparam) / (float)WHEEL_DELTA);
+			return 0;
+		case WM_GETDLGCODE:
+			return DLGC_WANTALLKEYS | DLGC_WANTCHARS;
+		case WM_KEYDOWN:
+		case WM_SYSKEYDOWN:
+			upl__input_key(plugin, upl__win32_key(wparam, lparam), true, (lparam & (1 << 30)) != 0);
+			if (message == WM_SYSKEYDOWN)
+				break;
+			return 0;
+		case WM_KEYUP:
+		case WM_SYSKEYUP:
+			upl__input_key(plugin, upl__win32_key(wparam, lparam), false, false);
+			if (message == WM_SYSKEYUP)
+				break;
+			return 0;
+		case WM_CHAR:
+			upl__win32_char(plugin, window, (wchar_t)wparam);
+			return 0;
+		case WM_SETFOCUS:
+			upl__input_focus(plugin, true);
+			return 0;
+		case WM_KILLFOCUS:
+			window->high_surrogate = 0;
+			upl__input_focus(plugin, false);
 			return 0;
 		case WM_CAPTURECHANGED:
 			for (Upl_MouseButton button = 0; button < UPL_MOUSE_BUTTON_COUNT; button++)

@@ -122,11 +122,82 @@ static void upl__input_set_shift(Upl_Plugin *plugin, bool down)
 	plugin->gui.input.shift = down;
 }
 
+static void upl__input_key_state(Upl_Input *input, Upl_Key key, bool down, bool repeat)
+{
+	if (down)
+	{
+		input->key_pressed[key] |= !input->key_down[key];
+		input->key_repeated[key] |= !input->key_down[key] || repeat;
+	}
+	else
+	{
+		input->key_released[key] |= input->key_down[key];
+	}
+
+	input->key_down[key] = down;
+}
+
+static void upl__input_key(Upl_Plugin *plugin, Upl_Key key, bool down, bool repeat)
+{
+	static const Upl_Key generic[] = { UPL_KEY_SHIFT, UPL_KEY_CONTROL, UPL_KEY_ALT };
+
+	Upl_Input *input = &plugin->gui.input;
+	if (key == UPL_KEY_NONE)
+		return;
+
+	upl__input_key_state(input, key, down, repeat);
+	upl__gui_mark_dirty(plugin);
+
+	if (key < UPL_KEY_LSHIFT || key > UPL_KEY_RALT)
+		return;
+
+	const uint32_t pair = (uint32_t)(key - UPL_KEY_LSHIFT) / 2;
+	const Upl_Key left = (Upl_Key)(UPL_KEY_LSHIFT + pair * 2);
+	upl__input_key_state(input, generic[pair], input->key_down[left] || input->key_down[left + 1], repeat);
+	input->shift = input->key_down[UPL_KEY_SHIFT];
+}
+
+static void upl__input_text(Upl_Plugin *plugin, uint32_t codepoint)
+{
+	Upl_Input *input = &plugin->gui.input;
+	if (codepoint < 0x20 || codepoint == 0x7F || (codepoint >= 0xF700 && codepoint <= 0xF8FF))
+		return;
+
+	char bytes[4];
+	const size_t count = upl_utf8_encode(codepoint, bytes);
+	if (count == 0 || input->text_length + count >= UPL_TEXT_INPUT_SIZE)
+		return;
+
+	memcpy(input->text + input->text_length, bytes, count);
+	input->text_length += (uint32_t)count;
+	input->text[input->text_length] = '\0';
+	upl__gui_mark_dirty(plugin);
+}
+
+static void upl__input_focus(Upl_Plugin *plugin, bool focused)
+{
+	Upl_Input *input = &plugin->gui.input;
+	input->focused = focused;
+	upl__gui_mark_dirty(plugin);
+	if (focused)
+		return;
+
+	for (uint32_t key = 0; key < UPL_KEY_COUNT; key++)
+		upl__input_key_state(input, (Upl_Key)key, false, false);
+
+	input->shift = false;
+}
+
 static void upl__input_end_frame(Upl_Input *input)
 {
 	memset(input->pressed, 0, sizeof(input->pressed));
 	memset(input->released, 0, sizeof(input->released));
 	memset(input->double_clicked, 0, sizeof(input->double_clicked));
+	memset(input->key_pressed, 0, sizeof(input->key_pressed));
+	memset(input->key_repeated, 0, sizeof(input->key_repeated));
+	memset(input->key_released, 0, sizeof(input->key_released));
+	input->text[0] = '\0';
+	input->text_length = 0;
 	input->wheel = 0.0f;
 }
 
@@ -182,6 +253,134 @@ bool upl_shift_down(void)
 {
 	Upl_Input *input = upl__input_current();
 	return input && input->shift;
+}
+
+bool upl_key_down(Upl_Key key)
+{
+	Upl_Input *input = upl__input_current();
+	return input && input->key_down[key];
+}
+
+bool upl_key_pressed(Upl_Key key)
+{
+	Upl_Input *input = upl__input_current();
+	return input && input->key_pressed[key];
+}
+
+bool upl_key_pressed_repeat(Upl_Key key)
+{
+	Upl_Input *input = upl__input_current();
+	return input && input->key_repeated[key];
+}
+
+bool upl_key_released(Upl_Key key)
+{
+	Upl_Input *input = upl__input_current();
+	return input && input->key_released[key];
+}
+
+const char *upl_text_input(void)
+{
+	Upl_Input *input = upl__input_current();
+	return input ? input->text : "";
+}
+
+bool upl_keyboard_focused(void)
+{
+	Upl_Input *input = upl__input_current();
+	return input && input->focused;
+}
+
+const char *upl_key_name(Upl_Key key)
+{
+	switch (key)
+	{
+		case UPL_KEY_BACKSPACE: return "Backspace";
+		case UPL_KEY_TAB: return "Tab";
+		case UPL_KEY_ENTER: return "Enter";
+		case UPL_KEY_SHIFT: return "Shift";
+		case UPL_KEY_CONTROL: return "Ctrl";
+		case UPL_KEY_ALT: return UPL_KEY_ALT_NAME;
+		case UPL_KEY_PAUSE: return "Pause";
+		case UPL_KEY_CAPITAL: return "CapsLock";
+		case UPL_KEY_ESCAPE: return "Escape";
+		case UPL_KEY_SPACE: return "Space";
+		case UPL_KEY_PAGE_UP: return "PageUp";
+		case UPL_KEY_PAGE_DOWN: return "PageDown";
+		case UPL_KEY_END: return "End";
+		case UPL_KEY_HOME: return "Home";
+		case UPL_KEY_LEFT: return "Left";
+		case UPL_KEY_UP: return "Up";
+		case UPL_KEY_RIGHT: return "Right";
+		case UPL_KEY_DOWN: return "Down";
+		case UPL_KEY_PRINT_SCREEN: return "PrintScreen";
+		case UPL_KEY_INSERT: return "Insert";
+		case UPL_KEY_DELETE: return "Delete";
+
+		case UPL_KEY_0: return "0"; case UPL_KEY_1: return "1"; case UPL_KEY_2: return "2";
+		case UPL_KEY_3: return "3"; case UPL_KEY_4: return "4"; case UPL_KEY_5: return "5";
+		case UPL_KEY_6: return "6"; case UPL_KEY_7: return "7"; case UPL_KEY_8: return "8";
+		case UPL_KEY_9: return "9";
+
+		case UPL_KEY_A: return "A"; case UPL_KEY_B: return "B"; case UPL_KEY_C: return "C";
+		case UPL_KEY_D: return "D"; case UPL_KEY_E: return "E"; case UPL_KEY_F: return "F";
+		case UPL_KEY_G: return "G"; case UPL_KEY_H: return "H"; case UPL_KEY_I: return "I";
+		case UPL_KEY_J: return "J"; case UPL_KEY_K: return "K"; case UPL_KEY_L: return "L";
+		case UPL_KEY_M: return "M"; case UPL_KEY_N: return "N"; case UPL_KEY_O: return "O";
+		case UPL_KEY_P: return "P"; case UPL_KEY_Q: return "Q"; case UPL_KEY_R: return "R";
+		case UPL_KEY_S: return "S"; case UPL_KEY_T: return "T"; case UPL_KEY_U: return "U";
+		case UPL_KEY_V: return "V"; case UPL_KEY_W: return "W"; case UPL_KEY_X: return "X";
+		case UPL_KEY_Y: return "Y"; case UPL_KEY_Z: return "Z";
+
+		case UPL_KEY_LSUPER: return "L" UPL_KEY_SUPER_NAME;
+		case UPL_KEY_RSUPER: return "R" UPL_KEY_SUPER_NAME;
+		case UPL_KEY_APPS: return "Menu";
+
+		case UPL_KEY_NUMPAD0: return "Num0"; case UPL_KEY_NUMPAD1: return "Num1";
+		case UPL_KEY_NUMPAD2: return "Num2"; case UPL_KEY_NUMPAD3: return "Num3";
+		case UPL_KEY_NUMPAD4: return "Num4"; case UPL_KEY_NUMPAD5: return "Num5";
+		case UPL_KEY_NUMPAD6: return "Num6"; case UPL_KEY_NUMPAD7: return "Num7";
+		case UPL_KEY_NUMPAD8: return "Num8"; case UPL_KEY_NUMPAD9: return "Num9";
+		case UPL_KEY_MULTIPLY: return "Num*";
+		case UPL_KEY_ADD: return "Num+";
+		case UPL_KEY_SUBTRACT: return "Num-";
+		case UPL_KEY_DECIMAL: return "Num.";
+		case UPL_KEY_DIVIDE: return "Num/";
+		case UPL_KEY_NUMPAD_EQUAL: return "Num=";
+
+		case UPL_KEY_F1: return "F1"; case UPL_KEY_F2: return "F2"; case UPL_KEY_F3: return "F3";
+		case UPL_KEY_F4: return "F4"; case UPL_KEY_F5: return "F5"; case UPL_KEY_F6: return "F6";
+		case UPL_KEY_F7: return "F7"; case UPL_KEY_F8: return "F8"; case UPL_KEY_F9: return "F9";
+		case UPL_KEY_F10: return "F10"; case UPL_KEY_F11: return "F11"; case UPL_KEY_F12: return "F12";
+		case UPL_KEY_F13: return "F13"; case UPL_KEY_F14: return "F14"; case UPL_KEY_F15: return "F15";
+		case UPL_KEY_F16: return "F16"; case UPL_KEY_F17: return "F17"; case UPL_KEY_F18: return "F18";
+		case UPL_KEY_F19: return "F19"; case UPL_KEY_F20: return "F20"; case UPL_KEY_F21: return "F21";
+		case UPL_KEY_F22: return "F22"; case UPL_KEY_F23: return "F23"; case UPL_KEY_F24: return "F24";
+
+		case UPL_KEY_NUMLOCK: return "NumLock";
+		case UPL_KEY_SCROLL: return "ScrollLock";
+
+		case UPL_KEY_LSHIFT: return "LShift";
+		case UPL_KEY_RSHIFT: return "RShift";
+		case UPL_KEY_LCONTROL: return "LCtrl";
+		case UPL_KEY_RCONTROL: return "RCtrl";
+		case UPL_KEY_LALT: return "L" UPL_KEY_ALT_NAME;
+		case UPL_KEY_RALT: return "R" UPL_KEY_ALT_NAME;
+
+		case UPL_KEY_SEMICOLON: return ";";
+		case UPL_KEY_APOSTROPHE: return "'";
+		case UPL_KEY_EQUAL: return "=";
+		case UPL_KEY_COMMA: return ",";
+		case UPL_KEY_MINUS: return "-";
+		case UPL_KEY_PERIOD: return ".";
+		case UPL_KEY_SLASH: return "/";
+		case UPL_KEY_GRAVE: return "`";
+		case UPL_KEY_LBRACKET: return "[";
+		case UPL_KEY_BACKSLASH: return "\\";
+		case UPL_KEY_RBRACKET: return "]";
+
+		default: return NULL;
+	}
 }
 
 #pragma endregion
