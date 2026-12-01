@@ -39,6 +39,21 @@ typedef struct
 typedef struct
 {
 	Uph_ActionTrackRef track;
+	Uph_Plugin stashed;
+	Uph_ResourceType stashed_type;
+} Uph_ActionTrackInstrument;
+
+typedef struct
+{
+	Uph_ActionTrackRef group;
+	Naui_List(Uph_ActionTrackRef) children;
+	Uph_Track shell;
+	bool grouped;
+} Uph_ActionTrackGroup;
+
+typedef struct
+{
+	Uph_ActionTrackRef track;
 	Uph_TrackState old_state;
 	Uph_TrackState new_state;
 	bool cleared_solo;
@@ -259,6 +274,26 @@ void uph_action_track_unload_plugin(Uph_Track *track, Uph_Plugin *plugin)
 	uph_audio_engine_unlock();
 }
 
+void uph_action_track_set_instrument(Uph_Track *track, Uph_Plugin plugin)
+{
+	uph_audio_engine_lock();
+	uph_action_remove_param_lanes(track, &track->instrument);
+	uph_audio_engine_unlock();
+
+	Uph_ActionTrackInstrument data = {
+		.track = uph_action_track_ref(track),
+		.stashed = plugin,
+		.stashed_type = track->type
+	};
+
+	if (plugin.loaded || uph_plugin_loading(&plugin))
+		data.stashed_type = UPH_RESOURCE_PATTERN;
+	else if (naui_list_len(track->blocks) == 0)
+		data.stashed_type = UPH_RESOURCE_NONE;
+
+	naui_action_execute_stack(UPH_ACTION_TRACK_INSTRUMENT, data);
+}
+
 #pragma endregion
 
 #pragma region Track Create
@@ -402,6 +437,87 @@ bool uph__action_track_color_undo(void* userdata)
 
 	track->color_index = data->old_color;
 	return true;
+}
+
+#pragma endregion
+
+#pragma region Track Instrument
+bool uph__action_track_instrument_execute(void* userdata)
+{
+	Uph_ActionTrackInstrument* data = userdata;
+	Uph_Track* track = uph_action_track_resolve(data->track);
+	if (!track)
+		return false;
+
+	uph_audio_engine_lock();
+	const Uph_Plugin plugin = track->instrument;
+	const Uph_ResourceType type = track->type;
+	track->instrument = data->stashed;
+	track->type = data->stashed_type;
+	data->stashed = plugin;
+	data->stashed_type = type;
+	uph_audio_engine_unlock();
+
+	uph_plugin_hide_window(&data->stashed);
+	return true;
+}
+
+bool uph__action_track_instrument_undo(void* userdata)
+{
+	return uph__action_track_instrument_execute(userdata);
+}
+
+void uph__action_track_instrument_destroy(void* userdata)
+{
+	Uph_ActionTrackInstrument* data = userdata;
+	uph_plugin_unload(&data->stashed);
+}
+
+#pragma endregion
+
+#pragma region Track Group
+bool uph__action_track_group_execute(void* userdata)
+{
+	Uph_ActionTrackGroup* data = userdata;
+	const uint32_t count = (uint32_t)naui_list_len(data->children);
+	if (count == 0)
+		return false;
+
+	if (data->grouped)
+	{
+		if (!uph_resources_unwrap_tracks(data->group, data->children, count, &data->shell))
+			return false;
+	}
+	else
+	{
+		Uph_Track *group = uph_resources_wrap_tracks(data->children, count, data->shell);
+		if (!group)
+			return false;
+
+		data->group = uph_action_track_ref(group);
+	}
+
+	data->grouped = !data->grouped;
+	return true;
+}
+
+bool uph__action_track_group_undo(void* userdata)
+{
+	return uph__action_track_group_execute(userdata);
+}
+
+void uph__action_track_group_destroy(void* userdata)
+{
+	Uph_ActionTrackGroup* data = userdata;
+	if (!data->grouped)
+	{
+		Naui_List(Uph_Track) detached = NULL;
+		naui_list_push(detached, data->shell);
+		uph_resources_clear_tracks_recursive(detached);
+	}
+
+	naui_list_free(data->children);
+	data->children = NULL;
 }
 
 #pragma endregion

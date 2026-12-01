@@ -93,3 +93,16 @@ void uph_action_resource_restored(
 	Uph_ResourceType type,
 	Uph_ResourceIndex index
 );
+
+Uph_Track *uph_resources_wrap_tracks(
+	const Uph_ActionTrackRef *children,
+	uint32_t count,
+	Uph_Track shell
+);
+
+bool uph_resources_unwrap_tracks(
+	Uph_ActionTrackRef group_ref,
+	const Uph_ActionTrackRef *children,
+	uint32_t count,
+	Uph_Track *out_shell
+);

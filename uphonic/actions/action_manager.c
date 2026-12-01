@@ -253,6 +253,9 @@ void uph_action_initialize()
 	UPH_REGISTER_ACTION(UPH_ACTION_TRACK_AUTOMATION_CREATE, uph__action_track_automation_create);
 	UPH_REGISTER_ACTION(UPH_ACTION_TRACK_RENAME, uph__action_track_rename);
 	UPH_REGISTER_ACTION(UPH_ACTION_TRACK_COLOR, uph__action_track_color);
+	UPH_REGISTER_ACTION(UPH_ACTION_TRACK_GROUP, uph__action_track_group, .destroy = uph__action_track_group_destroy);
+	UPH_REGISTER_ACTION(UPH_ACTION_TRACK_UNGROUP, uph__action_track_group, .destroy = uph__action_track_group_destroy);
+	UPH_REGISTER_ACTION(UPH_ACTION_TRACK_INSTRUMENT, uph__action_track_instrument, .destroy = uph__action_track_instrument_destroy);
 	UPH_REGISTER_ACTION(UPH_ACTION_TRACK_MUTE, uph__action_track_state);
 	UPH_REGISTER_ACTION(UPH_ACTION_TRACK_SOLO, uph__action_track_solo, .redo = uph__action_track_solo_redo);
 	UPH_REGISTER_ACTION(UPH_ACTION_TRACK_VOLUME, uph__action_track_value);

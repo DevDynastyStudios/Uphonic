@@ -832,9 +832,7 @@ static void uph__song_timeline_render_instrument_items(Uph_UIMenuID menu, Uph_Tr
 
 	if (uph_ui_menu_item(menu, NAUI_TR("song_timeline.menu.instrument.remove"), leaf_id("uph_song_timeline_options_remove_instrument")))
 	{
-		uph_action_track_unload_plugin(track, &track->instrument);
-		if (naui_list_len(track->blocks) == 0)
-			track->type = UPH_RESOURCE_NONE;
+		uph_action_track_set_instrument(track, (Uph_Plugin){0});
 	}
 }
 

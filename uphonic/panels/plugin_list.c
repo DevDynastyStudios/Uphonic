@@ -63,9 +63,7 @@ static void uph_plugin_list_load(void)
     Uph_Track *track = uph_state.shared.current_plugin_list_track;
     if (uph_state.shared.plugin_list_target == UPH_PLUGIN_LIST_TRACK_INSTRUMENT)
     {
-        uph_action_track_unload_plugin(track, &track->instrument);
-        track->instrument = uph_plugin_load(plugin_path, true);
-        track->type = UPH_RESOURCE_PATTERN;
+        uph_action_track_set_instrument(track, uph_plugin_load(plugin_path, true));
     }
     else
     {

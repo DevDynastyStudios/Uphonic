@@ -645,11 +645,16 @@ static void uph_resources_restore_pointer_slots(const Uph_TrackPointerSlot slots
 		*slots[i].slot = uph_action_track_resolve(refs[i]);
 }
 
-static void uph_resources_restructure_finished(void)
+static void uph_resources_restructure_relink(void)
 {
 	uph_resources_link_tracks(uph_state.project.tracks);
 	uph_resources_refresh_param_usage(uph_state.project.tracks);
 	uph_song_timeline_invalidate_tracks();
+}
+
+static void uph_resources_restructure_finished(void)
+{
+	uph_resources_restructure_relink();
 	naui_action_clear_history();
 }
 
@@ -768,35 +773,23 @@ uint32_t uph_resources_count_groupable_tracks(Naui_List(Uph_TrackPtr) tracks)
 	return count;
 }
 
-Uph_Track *uph_resources_group_tracks(Naui_List(Uph_TrackPtr) tracks, const char *name, int32_t color_index)
+Uph_Track *uph_resources_wrap_tracks(const Uph_ActionTrackRef *children, uint32_t count, Uph_Track shell)
 {
-	uint32_t count;
-	Uph_ActionTrackRef *grouped = uph_resources_collect_group_refs(tracks, &count);
-	if (!grouped)
-		return NULL;
-
 	Uph_TrackPointerSlot slots[UPH_TRACK_POINTER_SLOT_COUNT];
 	uph_resources_capture_pointer_slots(slots);
 
 	const uint32_t group_slot = UPH_TRACK_POINTER_SLOT_COUNT + count;
 	const uint32_t ref_count = group_slot + 1;
-	Uph_ActionTrackRef *refs = uph_resources_slot_refs(slots, grouped, count, 1);
-	const Uph_ActionTrackRef group_ref = grouped[0];
-	free(grouped);
+	Uph_ActionTrackRef *refs = uph_resources_slot_refs(slots, children, count, 1);
 	if (!refs)
 		return NULL;
 
+	const Uph_ActionTrackRef group_ref = children[0];
+
 	uph_audio_engine_lock();
 
-	Uph_Track group = {
-		.name = naui_string_from_cstr(name),
-		.type = UPH_RESOURCE_GROUP,
-		.color_index = color_index,
-		.volume = 1.0f
-	};
-
 	Naui_List(Uph_Track) *owner_list = uph_action_track_list_ptr(uph_action_track_ref_owner(group_ref));
-	naui_list_insert(*owner_list, group, uph_action_track_ref_index(group_ref));
+	naui_list_insert(*owner_list, shell, uph_action_track_ref_index(group_ref));
 
 	for (uint32_t i = 0; i < group_slot; i++)
 		refs[i] = uph_action_track_ref_after_insert(refs[i], group_ref);
@@ -805,9 +798,8 @@ Uph_Track *uph_resources_group_tracks(Naui_List(Uph_TrackPtr) tracks, const char
 	for (uint32_t k = 0; k < count; k++)
 		uph_resources_move_subtree(refs[UPH_TRACK_POINTER_SLOT_COUNT + k], refs[group_slot], k, refs, ref_count);
 
-	uph_resources_restructure_finished();
+	uph_resources_restructure_relink();
 	uph_resources_restore_pointer_slots(slots, refs);
-
 	uph_resources_collapse_mixer_selection();
 
 	Uph_Track *result = uph_action_track_resolve(refs[group_slot]);
@@ -818,16 +810,11 @@ Uph_Track *uph_resources_group_tracks(Naui_List(Uph_TrackPtr) tracks, const char
 	return result;
 }
 
-bool uph_resources_ungroup_track(Uph_Track *group, Naui_List(Uph_TrackPtr) *out_children)
+bool uph_resources_unwrap_tracks(Uph_ActionTrackRef group_ref, const Uph_ActionTrackRef *children, uint32_t count, Uph_Track *out_shell)
 {
-	if (!group || group->type != UPH_RESOURCE_GROUP)
+	const Uph_Track *group = uph_action_track_resolve(group_ref);
+	if (!group || group->type != UPH_RESOURCE_GROUP || (uint32_t)naui_list_len(group->subtracks) != count)
 		return false;
-
-	const Uph_ActionTrackRef group_ref = uph_action_track_ref(group);
-	if (group_ref.depth == 0)
-		return false;
-
-	const uint32_t child_count = (uint32_t)naui_list_len(group->subtracks);
 
 	Uph_TrackPointerSlot slots[UPH_TRACK_POINTER_SLOT_COUNT];
 	uph_resources_capture_pointer_slots(slots);
@@ -841,24 +828,87 @@ bool uph_resources_ungroup_track(Uph_Track *group, Naui_List(Uph_TrackPtr) *out_
 	uph_audio_engine_lock();
 
 	const Uph_ActionTrackRef owner = uph_action_track_ref_owner(group_ref);
-	const uint32_t group_index = uph_action_track_ref_index(group_ref);
-	for (uint32_t i = 0; i < child_count; i++)
-		uph_resources_move_subtree(uph_action_track_ref_child(refs[group_slot], 0), owner, group_index + 1 + i, refs, ref_count);
+	for (uint32_t k = count; k-- > 0;)
+		uph_resources_move_subtree(uph_action_track_ref_child(refs[group_slot], k), owner, uph_action_track_ref_index(children[k]) + 1 - k, refs, ref_count);
 
-	uph_resources_link_tracks(uph_state.project.tracks);
-	uph_resources_remove_track(uph_action_track_resolve(refs[group_slot]));
+	Naui_List(Uph_Track) *owner_list = uph_action_track_list_ptr(owner);
+	const uint32_t group_index = uph_action_track_ref_index(refs[group_slot]);
+	*out_shell = (*owner_list)[group_index];
+	uph_action_track_hide_plugins(out_shell);
+	naui_list_remove(*owner_list, group_index);
+
 	for (uint32_t i = 0; i < group_slot; i++)
 		refs[i] = uph_action_track_ref_after_remove(refs[i], refs[group_slot]);
 
-	uph_resources_restructure_finished();
+	uph_resources_restructure_relink();
 	uph_resources_restore_pointer_slots(slots, refs);
+	uph_resources_collapse_mixer_selection();
 	free(refs);
 
-	uph_resources_collapse_mixer_selection();
+	uph_audio_engine_unlock();
+
+	return true;
+}
+
+Uph_Track *uph_resources_group_tracks(Naui_List(Uph_TrackPtr) tracks, const char *name, int32_t color_index)
+{
+	uint32_t count;
+	Uph_ActionTrackRef *grouped = uph_resources_collect_group_refs(tracks, &count);
+	if (!grouped)
+		return NULL;
+
+	Uph_ActionTrackGroup data = {
+		.shell = {
+			.name = naui_string_from_cstr(name),
+			.type = UPH_RESOURCE_GROUP,
+			.color_index = color_index,
+			.volume = 1.0f
+		}
+	};
+
+	for (uint32_t i = 0; i < count; i++)
+		naui_list_push(data.children, grouped[i]);
+	free(grouped);
+
+	const Uph_ActionTrackRef group_ref = data.children[0];
+	if (!naui_action_execute_stack(UPH_ACTION_TRACK_GROUP, data))
+	{
+		uph__action_track_group_destroy(&data);
+		return NULL;
+	}
+
+	return uph_action_track_resolve(group_ref);
+}
+
+bool uph_resources_ungroup_track(Uph_Track *group, Naui_List(Uph_TrackPtr) *out_children)
+{
+	if (!group || group->type != UPH_RESOURCE_GROUP)
+		return false;
+
+	const Uph_ActionTrackRef group_ref = uph_action_track_ref(group);
+	if (group_ref.depth == 0)
+		return false;
+
+	const Uph_ActionTrackRef owner = uph_action_track_ref_owner(group_ref);
+	const uint32_t group_index = uph_action_track_ref_index(group_ref);
+	const uint32_t child_count = (uint32_t)naui_list_len(group->subtracks);
+
+	Uph_ActionTrackGroup data = {
+		.group = group_ref,
+		.grouped = true
+	};
+
+	for (uint32_t i = 0; i < child_count; i++)
+		naui_list_push(data.children, uph_action_track_ref_child(owner, group_index + i));
+
+	if (!naui_action_execute_stack(UPH_ACTION_TRACK_UNGROUP, data))
+	{
+		naui_list_free(data.children);
+		return false;
+	}
+
 	for (uint32_t i = 0; out_children && i < child_count; i++)
 		naui_list_push(*out_children, uph_action_track_resolve(uph_action_track_ref_child(owner, group_index + i)));
-
-	uph_audio_engine_unlock();
 
 	return true;
 }
