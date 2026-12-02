@@ -66,7 +66,7 @@ void uph_song_timeline_render_toolbox(void)
 			))
 			{
 				uph_state.shared.song_timeline_playing = false;
-				uph_state.shared.song_timeline_playhead_position = 0.0;
+				uph_audio_engine_seek(0.0);
 			}
 
 			const bool recording = uph_state.shared.song_timeline_recording;
@@ -85,7 +85,7 @@ void uph_song_timeline_render_toolbox(void)
 				NAUI_CORNER_NONE
 			))
 			{
-				uph_state.shared.song_timeline_playhead_position = 0.0;
+				uph_audio_engine_seek(0.0);
 				state->follow.anchored = false;
 			}
 

@@ -55,6 +55,10 @@ double uph_sample_block_length_beats(
 );
 
 void uph_audio_engine_stop_all_notes(void);
+
+void uph_audio_engine_seek(
+	double beat
+);
 double uph_audio_engine_get_song_length_beats(void);
 double uph_audio_engine_get_song_length(void);
 

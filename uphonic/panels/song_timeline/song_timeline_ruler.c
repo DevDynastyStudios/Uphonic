@@ -53,7 +53,7 @@ static void uph_song_timeline_update_playhead_drag(Leaf_BoundingBox bbox)
 	if (beat != drag->beat)
 	{
 		drag->beat = beat;
-		uph_state.shared.song_timeline_playhead_position = beat;
+		uph_audio_engine_seek(beat);
 	}
 
 	naui_set_cursor(NAUI_CURSOR_HAND);

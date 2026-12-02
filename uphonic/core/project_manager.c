@@ -76,7 +76,7 @@ bool uph_project_create(Naui_String project_name)
 	uph_block_clipboard_clear();
 	uph_autosave_mark_clean();
 
-	uph_state.shared.song_timeline_playhead_position = 0.0;
+	uph_audio_engine_seek(0.0);
 	uph__project_default_shared_state();
 	uph_state.shared.record_track = uph_resources_first_recordable_track(uph_state.project.tracks);
 	uph_song_timeline_reset_scroll();
@@ -340,7 +340,7 @@ bool uph_project_load(Uph_Project* project, const Naui_Path project_path)
 		}
 
 		uph__project_default_shared_state();
-		uph_state.shared.song_timeline_playhead_position = 0.0;
+		uph_audio_engine_seek(0.0);
 		uph_song_timeline_reset_scroll();
 		uph_midi_editor_reset_scroll();
 		uph_recovery_acquire_lock(uph_project_get_path(project));

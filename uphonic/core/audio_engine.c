@@ -151,6 +151,9 @@ typedef struct
     bool render_lock_stopped_device;
     float render_gain;
 
+    _Atomic bool seek_pending;
+    double seek_beat;
+
     float stretch_window[UPH_WSOLA_GRAIN_FRAMES];
     Uph_Stretcher stretchers[UPH_WSOLA_MAX_STATES];
     uint64_t stretcher_clock;
@@ -1649,6 +1652,14 @@ void uph_audio_engine_start(void)
     ma_device_start(&state->device);
 }
 
+void uph_audio_engine_seek(double beat)
+{
+    Uph_AudioEngineState *state = &uph__audio_engine_state;
+    state->seek_beat = beat;
+    atomic_store(&state->seek_pending, true);
+    uph_state.shared.song_timeline_playhead_position = beat;
+}
+
 void uph_audio_engine_lock(void)
 {
     Uph_AudioEngineState *state = &uph__audio_engine_state;
@@ -2557,6 +2568,9 @@ static void uph_audio_engine_render_callback(ma_device *device, void *output, co
         return;
     }
 
+    if (atomic_exchange(&state->seek_pending, false))
+        uph_state.shared.song_timeline_playhead_position = state->seek_beat;
+
     float *out = (float*)output;
     uint32_t engine_sample_rate = device->sampleRate;
     double playhead_start_beat = uph_state.shared.song_timeline_playhead_position;
@@ -2664,7 +2678,7 @@ static void uph_audio_engine_render_callback(ma_device *device, void *output, co
 
     was_playing = is_playing;
 
-    if (is_playing && bpm > 0.0f)
+    if (is_playing && bpm > 0.0f && !atomic_load(&state->seek_pending))
     {
         double new_beat = buffer_end_beat;
         if (uph_state.project.loop_enabled && !uph_has_active_take(uph_state.project.tracks))
