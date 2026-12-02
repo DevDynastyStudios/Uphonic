@@ -1,3 +1,7 @@
+#define UPH_SONG_TIMELINE_CARD_GAP		6
+#define UPH_SONG_TIMELINE_CARD_ROUNDING	6
+#define UPH_SONG_TIMELINE_CARD_INSET	2
+
 NAUI_PANEL(uph_song_timeline)
 
 void uph_song_timeline_invalidate_tracks(void)
@@ -184,58 +188,81 @@ static void uph_song_timeline_on_update(void)
 		uph_ui_open_context_menu(block_options_context_menu);
 	}
 
+	const int32_t card_gap = NAUI_DPI(UPH_SONG_TIMELINE_CARD_GAP);
 	leaf({
 		.size = { .width = LEAF_SIZE_FULL, .height = LEAF_SIZE_GROW },
-		.direction = LEAF_DIRECTION_VERTICAL
+		.padding = LEAF_PADDING_ALL(card_gap),
+		.color = uph_state.colors.panel_body_bg
 	})
 	{
-		uph_song_timeline_render_minimap();
 		leaf({
 			.size = { .width = LEAF_SIZE_FULL, .height = LEAF_SIZE_GROW },
-			.direction = LEAF_DIRECTION_VERTICAL
+			.padding = LEAF_PADDING_ALL(NAUI_DPI(UPH_SONG_TIMELINE_CARD_INSET)),
+			.border = {
+				.width = 1,
+				.sides = LEAF_SIDE_ALL,
+				.color = uph_state.colors.song_timeline_toolbox_border
+			},
+			.color = uph_state.colors.song_timeline_toolbox_bg,
+			.rounding = LEAF_ROUNDING_FIXED(NAUI_DPI(UPH_SONG_TIMELINE_CARD_ROUNDING), LEAF_CORNER_ALL),
+			.direction = LEAF_DIRECTION_VERTICAL,
+			.clip_children = true
 		})
 		{
-			uph_song_timeline_render_top_bar();
 			leaf({
-				.id = track_section_id,
 				.size = { .width = LEAF_SIZE_FULL, .height = LEAF_SIZE_GROW },
-				.child_offset = { .x = 0.0f, .y = state->scroll.y },
-				.clip_children = true
+				.direction = LEAF_DIRECTION_VERTICAL
 			})
 			{
+				uph_song_timeline_render_minimap();
 				leaf({
-					.id = content_area_id,
-					.size = { .width = LEAF_SIZE_FULL, .height = LEAF_SIZE_FIT }
+					.size = { .width = LEAF_SIZE_FULL, .height = LEAF_SIZE_GROW },
+					.direction = LEAF_DIRECTION_VERTICAL
 				})
 				{
-					Uph_Track *master = &uph_state.project.tracks[0];
-					if (naui_list_len(master->subtracks) > 0)
+					uph_song_timeline_render_top_bar();
+					leaf({
+						.id = track_section_id,
+						.size = { .width = LEAF_SIZE_FULL, .height = LEAF_SIZE_GROW },
+						.child_offset = { .x = 0.0f, .y = state->scroll.y },
+						.clip_children = true
+					})
 					{
-						uph_song_timeline_render_track(master, 0, track_options_context_menu, track_color_options_context_menu);
-						state->visual.row_counter++;
-					}
+						leaf({
+							.id = content_area_id,
+							.size = { .width = LEAF_SIZE_FULL, .height = LEAF_SIZE_FIT }
+						})
+						{
+							Uph_Track *master = &uph_state.project.tracks[0];
+							if (naui_list_len(master->subtracks) > 0)
+							{
+								uph_song_timeline_render_track(master, 0, track_options_context_menu, track_color_options_context_menu);
+								state->visual.row_counter++;
+							}
 
-					for (uint32_t i = 1; i < (uint32_t)naui_list_len(uph_state.project.tracks); i++)
-					{
-						uph_song_timeline_render_track(&uph_state.project.tracks[i], 0, track_options_context_menu, track_color_options_context_menu);
-						state->visual.row_counter++;
+							for (uint32_t i = 1; i < (uint32_t)naui_list_len(uph_state.project.tracks); i++)
+							{
+								uph_song_timeline_render_track(&uph_state.project.tracks[i], 0, track_options_context_menu, track_color_options_context_menu);
+								state->visual.row_counter++;
+							}
+						}
+						uph_song_timeline_render_track_plus();
 					}
+					leaf({
+						.custom_draw = uph_song_timeline_render_bottom_drop_overlay,
+						.size = { .width = LEAF_SIZE_FULL, .height = LEAF_SIZE_FULL },
+						.positioning = LEAF_POSITIONING_FLOATING_TO_PARENT
+					});
+					leaf({
+						.custom_draw = uph_song_timeline_render_playhead_overlay,
+						.size = { .width = LEAF_SIZE_FULL, .height = LEAF_SIZE_FULL },
+						.positioning = LEAF_POSITIONING_FLOATING_TO_PARENT
+					});
+					uph_song_timeline_update_track_drag();
 				}
-				uph_song_timeline_render_track_plus();
+				uph_song_timeline_render_time_display();
 			}
-			leaf({
-				.custom_draw = uph_song_timeline_render_bottom_drop_overlay,
-				.size = { .width = LEAF_SIZE_FULL, .height = LEAF_SIZE_FULL },
-				.positioning = LEAF_POSITIONING_FLOATING_TO_PARENT
-			});
-			leaf({
-				.custom_draw = uph_song_timeline_render_playhead_overlay,
-				.size = { .width = LEAF_SIZE_FULL, .height = LEAF_SIZE_FULL },
-				.positioning = LEAF_POSITIONING_FLOATING_TO_PARENT
-			});
-			uph_song_timeline_update_track_drag();
 		}
-		uph_song_timeline_render_time_display();
 	}
 
 	uph_song_timeline_update_empty_space_marquee();
