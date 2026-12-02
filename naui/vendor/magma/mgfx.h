@@ -409,6 +409,14 @@ extern "C" {
         MGFX_SHADER_RESOURCE_TYPE_STORAGE_BUFFER
     };
 
+    typedef uint8_t mgfx_shader_stage_flags;
+    enum
+    {
+        MGFX_SHADER_STAGE_VERTEX = 1 << 0,
+        MGFX_SHADER_STAGE_FRAGMENT = 1 << 1,
+        MGFX_SHADER_STAGE_COMPUTE = 1 << 2
+    };
+
     typedef struct
     {
         struct
@@ -416,6 +424,8 @@ extern "C" {
             const char *name;
             int32_t binding;
             uint32_t size;
+            mgfx_shader_stage_flags stages;
+            uint8_t msl_buffer;
         }
         uniform_blocks[MGFX_MAX_BINDABLE_UNIFORMS];
         
@@ -424,9 +434,15 @@ extern "C" {
             const char *name;
             int32_t binding;
             mgfx_shader_resource_type type;
+            mgfx_shader_stage_flags stages;
+            uint8_t msl_buffer;
+            uint8_t msl_texture;
+            uint8_t msl_sampler;
         }
         resources[MGFX_MAX_BINDABLE_SHADER_RESOURCES];
         
+        uint32_t group_size[3];
+
         mgfx_shader_source vertex;
         mgfx_shader_source fragment;
         mgfx_shader_source compute;
@@ -562,6 +578,7 @@ typedef struct
     VkImageView view;
     VkDeviceMemory memory;
     VkFormat format;
+    VkImageLayout shader_layout;
     uint32_t width, height, depth;
     uint32_t bpp;
     uint32_t mip_levels;
@@ -1216,10 +1233,6 @@ mgfx_d3d11_context;
 
 #ifndef MGFX_METAL_ENTRY_POINT
 #define MGFX_METAL_ENTRY_POINT "main0"
-#endif
-
-#ifndef MGFX_METAL_MAX_SHADER_ARGUMENTS
-#define MGFX_METAL_MAX_SHADER_ARGUMENTS 64
 #endif
 
 typedef struct
@@ -1963,7 +1976,7 @@ static void mgfx_vk_push_resource_descriptors(void)
                 image_infos[write_count] = (VkDescriptorImageInfo){
                     .sampler = binding->sampler,
                     .imageView = binding->image->view,
-                    .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+                    .imageLayout = binding->image->shader_layout
                 };
                 writes[write_count].pImageInfo = &image_infos[write_count];
                 break;
@@ -2634,15 +2647,20 @@ static void mgfx_vk_barrier_upload(VkCommandBuffer cmd, VkImage image, VkImageLa
     {
         const bool fresh = old_layout == VK_IMAGE_LAYOUT_UNDEFINED;
         barrier.srcAccessMask = fresh ? 0 : VK_ACCESS_SHADER_READ_BIT;
+        if (old_layout == VK_IMAGE_LAYOUT_GENERAL)
+            barrier.srcAccessMask |= VK_ACCESS_SHADER_WRITE_BIT;
         barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         src_stage = fresh ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : (VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
         dst_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
     }
     else
     {
-        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        const bool fresh = old_layout == VK_IMAGE_LAYOUT_UNDEFINED;
+        barrier.srcAccessMask = fresh ? 0 : VK_ACCESS_TRANSFER_WRITE_BIT;
         barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-        src_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        if (new_layout == VK_IMAGE_LAYOUT_GENERAL)
+            barrier.dstAccessMask |= VK_ACCESS_SHADER_WRITE_BIT;
+        src_stage = fresh ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT;
         dst_stage = VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     }
 
@@ -2724,12 +2742,12 @@ static void mgfx_vk_upload(mgfx_vk_image *image, const mgfx_vk_upload_region *re
     }
     vkUnmapMemory(device, staging_memory);
 
-    const VkImageLayout old_layout = image->uploaded ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
+    const VkImageLayout old_layout = image->uploaded ? image->shader_layout : VK_IMAGE_LAYOUT_UNDEFINED;
 
     VkCommandBuffer cmd = mgfx_vk_begin_single_time_commands();
     mgfx_vk_barrier_upload(cmd, image->image, old_layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, image->mip_levels, mgfx_vk_layer_count(image));
     vkCmdCopyBufferToImage(cmd, staging_buffer, image->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region_count, copies);
-    mgfx_vk_barrier_upload(cmd, image->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, image->mip_levels, mgfx_vk_layer_count(image));
+    mgfx_vk_barrier_upload(cmd, image->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, image->shader_layout, image->mip_levels, mgfx_vk_layer_count(image));
     mgfx_vk_end_single_time_commands(cmd);
 
     image->uploaded = true;
@@ -2849,6 +2867,18 @@ static mgfx_vk_image *mgfx_vk_create_image(const mgfx_image_create_info *create_
     image->shared_memory = shared;
     image->is_array = is_array;
 
+    const bool attachment = create_info->usage & (MGFX_IMAGE_USAGE_COLOR_ATTACHMENT | MGFX_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT);
+    image->shader_layout = (create_info->usage & MGFX_IMAGE_USAGE_STORAGE) && !attachment
+        ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+    if (image->shader_layout == VK_IMAGE_LAYOUT_GENERAL && (shared || !region_count))
+    {
+        VkCommandBuffer cmd = mgfx_vk_begin_single_time_commands();
+        mgfx_vk_barrier_upload(cmd, image->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, mip_levels, mgfx_vk_layer_count(image));
+        mgfx_vk_end_single_time_commands(cmd);
+        image->uploaded = true;
+    }
+
     if (region_count)
         mgfx_vk_upload(image, regions, region_count);
 
@@ -2959,7 +2989,7 @@ static VkDescriptorSetLayout mgfx_vk_create_pipeline_descriptor_set_layout(const
     for (; i < MGFX_MAX_BINDABLE_SHADER_RESOURCES && create_info->shader.resources[i].name; i++)
     {
         resource_bindings[i] = (VkDescriptorSetLayoutBinding) {
-            .binding = create_info->shader.resources[i].binding,
+            .binding = (uint32_t)create_info->shader.resources[i].binding,
             .descriptorType = mgfx_vk_shader_resource_to_descriptor_type(create_info->shader.resources[i].type),
             .descriptorCount = 1,
             .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT
@@ -3091,8 +3121,10 @@ static void mgfx_vk_fill_graphics_pipeline(mgfx_vk_pipeline *pipeline, const mgf
         color_formats[color_attachment_count] = mgfx_vk_get_format(create_info->color_formats[color_attachment_count]);
         
         VkPipelineColorBlendAttachmentState *attachment = &color_blend_attachments[color_attachment_count];
-        attachment->colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-        attachment->blendEnable = create_info->color_blend.blend_enabled;
+        *attachment = (VkPipelineColorBlendAttachmentState){
+            .blendEnable = create_info->color_blend.blend_enabled,
+            .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT
+        };
         
         if (create_info->color_blend.blend_enabled)
         {
@@ -3141,7 +3173,7 @@ static void mgfx_vk_fill_graphics_pipeline(mgfx_vk_pipeline *pipeline, const mgf
 
     VkPipelineLayoutCreateInfo pipeline_layout_info = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-        .setLayoutCount = pipeline->resource_layout ? 2 : 1,
+        .setLayoutCount = pipeline->resource_layout ? 2u : 1u,
         .pSetLayouts = set_layouts
     };
     
@@ -3192,7 +3224,7 @@ static void mgfx_vk_fill_compute_pipeline(mgfx_vk_pipeline *pipeline, const mgfx
 
     VkPipelineLayoutCreateInfo layout_info = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-        .setLayoutCount = pipeline->resource_layout ? 2 : 1,
+        .setLayoutCount = pipeline->resource_layout ? 2u : 1u,
         .pSetLayouts = set_layouts
     };
     
@@ -3246,6 +3278,13 @@ void mgfx_vk_bind_pipeline(mgfx_vk_pipeline *pipeline)
     mgfx_ctx.vk.descriptor_state.dirty = false;
 }
 
+static VkImageAspectFlags mgfx_vk_depth_aspect(VkFormat format)
+{
+    const bool stencil = format == VK_FORMAT_D16_UNORM_S8_UINT || format == VK_FORMAT_D24_UNORM_S8_UINT ||
+                         format == VK_FORMAT_D32_SFLOAT_S8_UINT || format == VK_FORMAT_S8_UINT;
+    return VK_IMAGE_ASPECT_DEPTH_BIT | (stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0);
+}
+
 static void mgfx_vk_transition_image_layout(VkCommandBuffer cmd, VkImage image, VkFormat format, VkImageLayout old_layout, VkImageLayout new_layout, int layer_count)
 {
     VkImageMemoryBarrier barrier = {
@@ -3276,7 +3315,7 @@ static void mgfx_vk_transition_image_layout(VkCommandBuffer cmd, VkImage image, 
     }
     else if (old_layout == VK_IMAGE_LAYOUT_UNDEFINED && new_layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
     {
-        barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+        barrier.subresourceRange.aspectMask = mgfx_vk_depth_aspect(format);
         barrier.srcAccessMask = 0;
         barrier.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
         src_stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
@@ -3308,7 +3347,7 @@ static void mgfx_vk_transition_image_layout(VkCommandBuffer cmd, VkImage image, 
     }
     else if (old_layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL && new_layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
     {
-        barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+        barrier.subresourceRange.aspectMask = mgfx_vk_depth_aspect(format);
         barrier.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
         barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
         src_stage = VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
@@ -7463,212 +7502,42 @@ static void mgfx_metal_destroy_sampler(mgfx_metal_sampler *sampler)
     free(sampler);
 }
 
-typedef struct
+static void mgfx_metal_build_slots(const mgfx_shader *shader, mgfx_shader_stage_flags stage, mgfx_metal_stage_slots *slots)
 {
-    const char *type;
-    size_t type_length;
-    const char *name;
-    size_t name_length;
-    char kind;
-    int8_t index;
-}
-mgfx_metal_shader_argument;
-
-static inline bool mgfx_metal_is_identifier(char c)
-{
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
-}
-
-static const char *mgfx_metal_find(const char *begin, const char *end, const char *needle)
-{
-    const size_t length = strlen(needle);
-    for (const char *cursor = begin; cursor + length <= end; cursor++)
-    {
-        if (strncmp(cursor, needle, length) == 0)
-            return cursor;
-    }
-    return NULL;
-}
-
-static bool mgfx_metal_parse_shader_argument(const char *begin, const char *end, mgfx_metal_shader_argument *argument)
-{
-    static const struct
-    {
-        const char *tag;
-        char kind;
-    }
-    tags[] = {
-        { "[[buffer(", 'b' },
-        { "[[texture(", 't' },
-        { "[[sampler(", 's' }
-    };
-
-    const char *attribute = NULL;
-    for (uint32_t i = 0; i < sizeof(tags) / sizeof(tags[0]) && !attribute; i++)
-    {
-        attribute = mgfx_metal_find(begin, end, tags[i].tag);
-        if (attribute)
-        {
-            argument->kind = tags[i].kind;
-            argument->index = (int8_t)atoi(attribute + strlen(tags[i].tag));
-        }
-    }
-
-    if (!attribute)
-        return false;
-
-    const char *cursor = attribute;
-    while (cursor > begin && !mgfx_metal_is_identifier(cursor[-1]))
-        cursor--;
-    const char *name_end = cursor;
-    while (cursor > begin && mgfx_metal_is_identifier(cursor[-1]))
-        cursor--;
-    argument->name = cursor;
-    argument->name_length = (size_t)(name_end - cursor);
-
-    while (cursor > begin && (cursor[-1] == ' ' || cursor[-1] == '&' || cursor[-1] == '*'))
-        cursor--;
-    const char *type_end = cursor;
-    while (cursor > begin && mgfx_metal_is_identifier(cursor[-1]))
-        cursor--;
-    argument->type = cursor;
-    argument->type_length = (size_t)(type_end - cursor);
-
-    return argument->name_length > 0;
-}
-
-static int32_t mgfx_metal_parse_shader_arguments(const char *text, mgfx_metal_shader_argument *arguments, int32_t capacity)
-{
-    const char *cursor = strstr(text, MGFX_METAL_ENTRY_POINT "(");
-    if (!cursor)
-        return -1;
-
-    cursor += strlen(MGFX_METAL_ENTRY_POINT "(");
-
-    int32_t count = 0;
-    int32_t depth = 0;
-    const char *start = cursor;
-
-    for (; *cursor; cursor++)
-    {
-        const char c = *cursor;
-
-        if (c == '(' || c == '<' || c == '[')
-        {
-            depth++;
-            continue;
-        }
-
-        if ((c == ')' || c == '>' || c == ']') && depth > 0)
-        {
-            depth--;
-            continue;
-        }
-
-        if (c != ',' && c != ')')
-            continue;
-
-        if (count < capacity && mgfx_metal_parse_shader_argument(start, cursor, &arguments[count]))
-            count++;
-
-        if (c == ')')
-            break;
-
-        start = cursor + 1;
-    }
-
-    return count;
-}
-
-static bool mgfx_metal_name_matches(const char *text, size_t length, const char *name, const char *suffix)
-{
-    const size_t name_length = strlen(name);
-    const size_t suffix_length = strlen(suffix);
-
-    return length == name_length + suffix_length &&
-        strncmp(text, name, name_length) == 0 &&
-        strncmp(text + name_length, suffix, suffix_length) == 0;
-}
-
-static int8_t mgfx_metal_find_slot(const mgfx_metal_shader_argument *arguments, int32_t count, char kind, const char *name, const char *suffix)
-{
-    for (int32_t i = 0; i < count; i++)
-    {
-        const mgfx_metal_shader_argument *argument = &arguments[i];
-        if (argument->kind != kind)
-            continue;
-
-        if (mgfx_metal_name_matches(argument->name, argument->name_length, name, suffix) ||
-            (kind == 'b' && mgfx_metal_name_matches(argument->type, argument->type_length, name, suffix)))
-            return argument->index;
-    }
-    return -1;
-}
-
-static void mgfx_metal_build_slots(const mgfx_shader *shader, const char *text, mgfx_metal_stage_slots *slots)
-{
-    for (int8_t i = 0; i < MGFX_MAX_BINDABLE_UNIFORMS; i++)
-        slots->uniforms[i] = i;
-
-    for (int8_t i = 0; i < MGFX_MAX_BINDABLE_SHADER_RESOURCES; i++)
-    {
-        slots->storage_buffers[i] = MGFX_MAX_BINDABLE_UNIFORMS + i;
-        slots->sampled_textures[i] = i;
-        slots->samplers[i] = i;
-        slots->storage_textures[i] = i;
-    }
-
-    mgfx_metal_shader_argument arguments[MGFX_METAL_MAX_SHADER_ARGUMENTS];
-    const int32_t count = mgfx_metal_parse_shader_arguments(text, arguments, MGFX_METAL_MAX_SHADER_ARGUMENTS);
-    if (count < 0)
-        return;
+    memset(slots, -1, sizeof(*slots));
 
     for (uint32_t i = 0; i < MGFX_MAX_BINDABLE_UNIFORMS && shader->uniform_blocks[i].size; i++)
     {
-        const char *name = shader->uniform_blocks[i].name;
         const int32_t binding = shader->uniform_blocks[i].binding;
         MGFX_ASSERT(binding >= 0 && binding < MGFX_MAX_BINDABLE_UNIFORMS, "Uniform block binding out of range.");
 
-        if (name)
-            slots->uniforms[binding] = mgfx_metal_find_slot(arguments, count, 'b', name, "");
+        if (shader->uniform_blocks[i].stages & stage)
+            slots->uniforms[binding] = (int8_t)shader->uniform_blocks[i].msl_buffer;
     }
 
-    for (uint32_t i = 0; i < MGFX_MAX_BINDABLE_SHADER_RESOURCES; i++)
+    for (uint32_t i = 0; i < MGFX_MAX_BINDABLE_SHADER_RESOURCES && shader->resources[i].name; i++)
     {
-        const char *name = shader->resources[i].name;
         const int32_t binding = shader->resources[i].binding;
-        if (!name)
-            continue;
-
         MGFX_ASSERT(binding >= 0 && binding < MGFX_MAX_BINDABLE_SHADER_RESOURCES, "Shader resource binding out of range.");
+
+        if (!(shader->resources[i].stages & stage))
+            continue;
 
         switch (shader->resources[i].type)
         {
             case MGFX_SHADER_RESOURCE_TYPE_STORAGE_BUFFER:
-                slots->storage_buffers[binding] = mgfx_metal_find_slot(arguments, count, 'b', name, "");
+                MGFX_ASSERT(shader->resources[i].msl_buffer != MGFX_METAL_VERTEX_BUFFER_INDEX, "Storage buffer slot collides with the Metal vertex buffer slot.");
+                slots->storage_buffers[binding] = (int8_t)shader->resources[i].msl_buffer;
                 break;
             case MGFX_SHADER_RESOURCE_TYPE_SAMPLED_IMAGE:
-                slots->sampled_textures[binding] = mgfx_metal_find_slot(arguments, count, 't', name, "");
-                slots->samplers[binding] = mgfx_metal_find_slot(arguments, count, 's', name, "Smplr");
+                slots->sampled_textures[binding] = (int8_t)shader->resources[i].msl_texture;
+                slots->samplers[binding] = (int8_t)shader->resources[i].msl_sampler;
                 break;
             case MGFX_SHADER_RESOURCE_TYPE_STORAGE_IMAGE:
-                slots->storage_textures[binding] = mgfx_metal_find_slot(arguments, count, 't', name, "");
+                slots->storage_textures[binding] = (int8_t)shader->resources[i].msl_texture;
                 break;
         }
     }
-}
-
-static MTLSize mgfx_metal_parse_group_size(const char *text)
-{
-    unsigned int x = 1, y = 1, z = 1;
-
-    const char *found = strstr(text, "gl_WorkGroupSize");
-    if (found)
-        found = strstr(found, "uint3(");
-    if (found)
-        sscanf(found, "uint3(%uu, %uu, %uu)", &x, &y, &z);
-
-    return MTLSizeMake(x, y, z);
 }
 
 static char *mgfx_metal_source_text(const mgfx_shader_source *source)
@@ -7712,8 +7581,10 @@ static void mgfx_metal_fill_compute_pipeline(mgfx_metal_pipeline *pipeline, cons
     pipeline->compute_state = [mgfx_ctx.metal.device newComputePipelineStateWithFunction:function error:&error];
     mgfx_metal_check(pipeline->compute_state, error, "Failed to create Metal compute pipeline.");
 
-    mgfx_metal_build_slots(&create_info->shader, text, &pipeline->compute_slots);
-    pipeline->group_size = mgfx_metal_parse_group_size(text);
+    const uint32_t *group_size = create_info->shader.group_size;
+    MGFX_ASSERT(group_size[0] && group_size[1] && group_size[2], "Compute shader is missing its group size; regenerate it with magma-shdc.");
+    mgfx_metal_build_slots(&create_info->shader, MGFX_SHADER_STAGE_COMPUTE, &pipeline->compute_slots);
+    pipeline->group_size = MTLSizeMake(group_size[0], group_size[1], group_size[2]);
     pipeline->type = MGFX_METAL_PIPELINE_TYPE_COMPUTE;
 
     [function release];
@@ -7806,8 +7677,8 @@ static void mgfx_metal_fill_graphics_pipeline(mgfx_metal_pipeline *pipeline, con
     pipeline->depth_stencil_state = [metal->device newDepthStencilStateWithDescriptor:depth_descriptor];
     [depth_descriptor release];
 
-    mgfx_metal_build_slots(&create_info->shader, vertex_text, &pipeline->vertex_slots);
-    mgfx_metal_build_slots(&create_info->shader, fragment_text, &pipeline->fragment_slots);
+    mgfx_metal_build_slots(&create_info->shader, MGFX_SHADER_STAGE_VERTEX, &pipeline->vertex_slots);
+    mgfx_metal_build_slots(&create_info->shader, MGFX_SHADER_STAGE_FRAGMENT, &pipeline->fragment_slots);
 
     pipeline->primitive_type = mgfx_metal_get_primitive_type(create_info->primitive_topology);
     pipeline->cull_mode = mgfx_metal_get_cull_mode(create_info->cull_mode);
