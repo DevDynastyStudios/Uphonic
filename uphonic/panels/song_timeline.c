@@ -203,7 +203,7 @@ static void uph_song_timeline_on_update(void)
 				.sides = LEAF_SIDE_ALL,
 				.color = uph_state.colors.song_timeline_toolbox_border
 			},
-			.color = uph_state.colors.song_timeline_toolbox_bg,
+			.color = uph_state.colors.panel_body_bg,
 			.rounding = LEAF_ROUNDING_FIXED(NAUI_DPI(UPH_SONG_TIMELINE_CARD_ROUNDING), LEAF_CORNER_ALL),
 			.direction = LEAF_DIRECTION_VERTICAL,
 			.clip_children = true
