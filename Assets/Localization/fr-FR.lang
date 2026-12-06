@@ -149,6 +149,8 @@
 "menu.windows.hide": "Tout masquer",
 "menu.windows.show": "Tout afficher",
 
+"midi.toolbox.chords": "Accords :",
+"midi.toolbox.sing.no_input": "Aucune entrée",
 "mixer.title": "Mixeur",
 
 "pattern.default.name": "Motif sans nom",
@@ -291,6 +293,16 @@
 "settings.midi.quantize_grid": "Grille de quantification",
 "settings.midi.record_quantize": "Quantifier pendant l’enregistrement",
 "settings.midi.recording": "Enregistrement",
+"settings.midi.sing": "Chant vers notes",
+"settings.midi.sing_chord_type": "Type d’accord",
+"settings.midi.sing_chord_voicing": "La note chantée est",
+"settings.midi.sing_chords": "Mode accords",
+"settings.midi.sing_latency": "Décalage de latence",
+"settings.midi.sing_snap": "Aimanter à la gamme",
+"settings.midi.sing_split_repeats": "Séparer les notes répétées",
+"settings.midi.sing_threshold": "Seuil d’entrée",
+"settings.midi.sing_voicing.root": "Fondamentale",
+"settings.midi.sing_voicing.top": "Note aiguë",
 "settings.midi.thru": "MIDI Thru",
 
 "settings.page.audio": "Audio",
@@ -390,4 +402,10 @@
 "song_timeline.track.color": "Couleur de la piste",
 "song_timeline.track.title": "Piste sans nom",
 
-"uphonic.title": "Uphonic" }
+"uphonic.title": "Uphonic",
+"voice.chord.off": "Désactivé",
+"voice.chord.power": "Quinte",
+"voice.chord.seventh": "7e",
+"voice.chord.sus2": "Sus2",
+"voice.chord.sus4": "Sus4",
+"voice.chord.triad": "Triade" }

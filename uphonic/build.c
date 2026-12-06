@@ -24,6 +24,8 @@
 #include "core/sample_preview.h"
 #include "core/audio_engine.h"
 #include "core/midi_recorder.h"
+#include "core/voice_tracker.h"
+#include "core/voice_input.h"
 
 #include "actions/action_manager.h"
 
@@ -106,6 +108,8 @@
 #include "core/audio_engine.c"
 #include "core/sample_preview.c"
 #include "core/midi_recorder.c"
+#include "core/voice_tracker.c"
+#include "core/voice_input.c"
 
 #include "panels/file_dialog.c"
 

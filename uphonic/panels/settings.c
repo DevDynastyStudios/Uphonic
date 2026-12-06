@@ -29,6 +29,9 @@ NAUI_PANEL(uph_settings)
 #define UPH_SETTINGS_SENSITIVITY_MIN	0.05f
 #define UPH_SETTINGS_SENSITIVITY_MAX	5.0f
 #define UPH_SETTINGS_COUNT_IN_MAX		8
+#define UPH_SETTINGS_VOICE_GATE_MIN		-70.0f
+#define UPH_SETTINGS_VOICE_GATE_MAX		-20.0f
+#define UPH_SETTINGS_VOICE_LATENCY_MAX	300
 #define UPH_SETTINGS_VELOCITY_MIN		1
 #define UPH_SETTINGS_VELOCITY_MAX		127
 #define UPH_SETTINGS_CHANNEL_MIN		1
@@ -189,6 +192,13 @@ void uph_settings_set_defaults(void)
 	settings->midi.filter_by_channel = false;
 	settings->midi.midi_thru_enabled = true;
 	settings->midi.record_over_dub = false;
+	settings->midi.voice_gate_db = -42.0f;
+	settings->midi.voice_latency_ms = 0;
+	settings->midi.voice_chord_type = UPH_VOICE_CHORD_TYPE_TRIAD;
+	settings->midi.voice_scale_snap = true;
+	settings->midi.voice_split_repeats = true;
+	settings->midi.voice_chord_enabled = false;
+	settings->midi.voice_chord_top = false;
 
 	settings->plugin.sandbox_plugins = false;
 
@@ -252,6 +262,10 @@ void uph_settings_sanitize(void)
 	settings->midi.count_in_bars = NAUI_MIN(settings->midi.count_in_bars, (uint32_t)UPH_SETTINGS_COUNT_IN_MAX);
 	settings->midi.default_velocity = (uint8_t)NAUI_CLAMP((int32_t)settings->midi.default_velocity, UPH_SETTINGS_VELOCITY_MIN, UPH_SETTINGS_VELOCITY_MAX);
 	settings->midi.default_channel = (uint8_t)NAUI_CLAMP((int32_t)settings->midi.default_channel, UPH_SETTINGS_CHANNEL_MIN, UPH_SETTINGS_CHANNEL_MAX);
+	settings->midi.voice_gate_db = NAUI_CLAMP(settings->midi.voice_gate_db, UPH_SETTINGS_VOICE_GATE_MIN, UPH_SETTINGS_VOICE_GATE_MAX);
+	settings->midi.voice_latency_ms = NAUI_CLAMP(settings->midi.voice_latency_ms, 0, UPH_SETTINGS_VOICE_LATENCY_MAX);
+	if (settings->midi.voice_chord_type >= UPH_VOICE_CHORD_TYPE_COUNT)
+		settings->midi.voice_chord_type = UPH_VOICE_CHORD_TYPE_TRIAD;
 }
 
 bool uph_settings_load(void)
@@ -1396,6 +1410,45 @@ static void uph_settings_page_midi(Uph_SettingsState *data)
 	// }
 
 	// uph_settings_checkbox_row(NAUI_TR("settings.midi.filter_channel"), &midi->filter_by_channel, leaf_id("uph_settings_filter_channel"));
+
+	uph_settings_section(NAUI_TR("settings.midi.sing"), false, NULL, UPH_SETTINGS_NO_ID);
+
+	UPH_SETTINGS_ROW(NAUI_TR("settings.midi.sing_threshold"), UPH_SETTINGS_NO_ID)
+	{
+		uph_ui_slider_float(&midi->voice_gate_db, leaf_id("uph_settings_voice_gate"), UPH_SETTINGS_VOICE_GATE_MIN, UPH_SETTINGS_VOICE_GATE_MAX, "%.0f dB", UPH_UI_SLIDER_FLAG_NONE);
+	}
+
+	uph_settings_checkbox_row(NAUI_TR("settings.midi.sing_snap"), &midi->voice_scale_snap, leaf_id("uph_settings_voice_snap"));
+	uph_settings_checkbox_row(NAUI_TR("settings.midi.sing_split_repeats"), &midi->voice_split_repeats, leaf_id("uph_settings_voice_split"));
+
+	UPH_SETTINGS_ROW(NAUI_TR("settings.midi.sing_latency"), UPH_SETTINGS_NO_ID)
+	{
+		uph_ui_drag_int(&midi->voice_latency_ms, leaf_id("uph_settings_voice_latency"), 1.0f, 0, UPH_SETTINGS_VOICE_LATENCY_MAX, "%d ms", UPH_UI_DRAG_FLAG_CLAMPED);
+	}
+
+	uph_settings_checkbox_row(NAUI_TR("settings.midi.sing_chords"), &midi->voice_chord_enabled, leaf_id("uph_settings_voice_chords"));
+
+	{
+		const uint32_t chord_values[] = { UPH_VOICE_CHORD_TYPE_TRIAD, UPH_VOICE_CHORD_TYPE_SEVENTH, UPH_VOICE_CHORD_TYPE_SUS2, UPH_VOICE_CHORD_TYPE_SUS4, UPH_VOICE_CHORD_TYPE_POWER };
+		const char *const chord_labels[] = { NAUI_TR("voice.chord.triad"), NAUI_TR("voice.chord.seventh"), NAUI_TR("voice.chord.sus2"), NAUI_TR("voice.chord.sus4"), NAUI_TR("voice.chord.power") };
+		uint32_t chord_type = midi->voice_chord_type;
+		UPH_SETTINGS_ROW(NAUI_TR("settings.midi.sing_chord_type"), UPH_SETTINGS_NO_ID)
+		{
+			if (uph_settings_value_dropdown(&chord_type, chord_values, chord_labels, UPH_SETTINGS_COUNT(chord_values), leaf_id("uph_settings_voice_chord_type")))
+				midi->voice_chord_type = (uint8_t)chord_type;
+		}
+
+		const uint32_t voicing_values[] = { 0, 1 };
+		const char *const voicing_labels[] = { NAUI_TR("settings.midi.sing_voicing.root"), NAUI_TR("settings.midi.sing_voicing.top") };
+		uint32_t voicing = midi->voice_chord_top ? 1 : 0;
+		UPH_SETTINGS_ROW(NAUI_TR("settings.midi.sing_chord_voicing"), UPH_SETTINGS_NO_ID)
+		{
+			if (uph_settings_value_dropdown(&voicing, voicing_values, voicing_labels, UPH_SETTINGS_COUNT(voicing_values), leaf_id("uph_settings_voice_chord_voicing")))
+				midi->voice_chord_top = voicing != 0;
+		}
+	}
+
+	uph_voice_input_apply_settings();
 }
 
 #define UPH_SETTINGS_PLUGIN_DIALOG_KEY "uph_settings_plugin_folder"

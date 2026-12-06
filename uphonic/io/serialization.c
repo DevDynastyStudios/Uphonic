@@ -736,6 +736,13 @@ static void uph_io_save_editor_settings_midi(Naui_Json* json, Naui_JsonValue* ob
 	naui_json_set_bool(json, object, "filter_by_channel", midi->filter_by_channel);
 	naui_json_set_bool(json, object, "midi_thru_enabled", midi->midi_thru_enabled);
 	naui_json_set_bool(json, object, "record_over_dub", midi->record_over_dub);
+	naui_json_set_number(json, object, "voice_gate_db", midi->voice_gate_db);
+	naui_json_set_int(json, object, "voice_latency_ms", midi->voice_latency_ms);
+	naui_json_set_int(json, object, "voice_chord_type", midi->voice_chord_type);
+	naui_json_set_bool(json, object, "voice_scale_snap", midi->voice_scale_snap);
+	naui_json_set_bool(json, object, "voice_split_repeats", midi->voice_split_repeats);
+	naui_json_set_bool(json, object, "voice_chord_enabled", midi->voice_chord_enabled);
+	naui_json_set_bool(json, object, "voice_chord_top", midi->voice_chord_top);
 }
 
 static void uph_io_save_editor_settings_plugin(Naui_Json* json, Naui_JsonValue* object, const Uph_PluginSettings* plugin)
@@ -1655,6 +1662,13 @@ static void uph_io_load_editor_settings_midi(Uph_MIDISettings* midi, const Naui_
 	uph_io_read_bool(object, "filter_by_channel", &midi->filter_by_channel);
 	uph_io_read_bool(object, "midi_thru_enabled", &midi->midi_thru_enabled);
 	uph_io_read_bool(object, "record_over_dub", &midi->record_over_dub);
+	uph_io_read_float(object, "voice_gate_db", &midi->voice_gate_db);
+	uph_io_read_int32(object, "voice_latency_ms", &midi->voice_latency_ms);
+	uph_io_read_uint8(object, "voice_chord_type", &midi->voice_chord_type);
+	uph_io_read_bool(object, "voice_scale_snap", &midi->voice_scale_snap);
+	uph_io_read_bool(object, "voice_split_repeats", &midi->voice_split_repeats);
+	uph_io_read_bool(object, "voice_chord_enabled", &midi->voice_chord_enabled);
+	uph_io_read_bool(object, "voice_chord_top", &midi->voice_chord_top);
 }
 
 static void uph_io_load_editor_settings_plugin(Uph_PluginSettings* plugin, const Naui_JsonValue* object)
