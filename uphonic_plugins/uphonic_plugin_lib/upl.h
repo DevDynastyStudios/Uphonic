@@ -23,7 +23,8 @@ enum
 {
 	UPL_PARAM_STEPPED = 1 << 0,
 	UPL_PARAM_BYPASS = 1 << 1,
-	UPL_PARAM_HIDDEN = 1 << 2
+	UPL_PARAM_HIDDEN = 1 << 2,
+	UPL_PARAM_LOGARITHMIC = 1 << 3
 };
 
 typedef struct
@@ -63,6 +64,7 @@ typedef struct
 	uint32_t output_channels;
 	uint32_t frame_count;
 	double sample_rate;
+	double tempo;
 }
 Upl_AudioBlock;
 
@@ -362,6 +364,7 @@ typedef struct
 	void (*process)(Upl_Plugin *plugin, const Upl_AudioBlock *block);
 	void (*note)(Upl_Plugin *plugin, const Upl_NoteEvent *event);
 	void (*ui)(Upl_Plugin *plugin);
+	bool (*param_text)(uint32_t index, double value, char *buffer, uint32_t size);
 }
 Upl_Descriptor;
 

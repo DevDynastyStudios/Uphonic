@@ -38,8 +38,12 @@ double upl_param_normalized(Upl_Plugin *plugin, uint32_t index)
 		return 0.0;
 
 	const Upl_ParamInfo *info = &upl_descriptor.params[index];
+	const double value = upl_param(plugin, index);
+	if ((info->flags & UPL_PARAM_LOGARITHMIC) && info->min > 0.0 && info->max > info->min)
+		return log(value / info->min) / log(info->max / info->min);
+
 	const double range = info->max - info->min;
-	return range > 0.0 ? (upl_param(plugin, index) - info->min) / range : 0.0;
+	return range > 0.0 ? (value - info->min) / range : 0.0;
 }
 
 static void upl__param_request_flush(Upl_Plugin *plugin)
@@ -80,7 +84,10 @@ void upl_param_set_normalized(Upl_Plugin *plugin, uint32_t index, double normali
 
 	const Upl_ParamInfo *info = &upl_descriptor.params[index];
 	normalized = fmin(fmax(normalized, 0.0), 1.0);
-	upl_param_set(plugin, index, info->min + (info->max - info->min) * normalized);
+	if ((info->flags & UPL_PARAM_LOGARITHMIC) && info->min > 0.0 && info->max > info->min)
+		upl_param_set(plugin, index, info->min * pow(info->max / info->min, normalized));
+	else
+		upl_param_set(plugin, index, info->min + (info->max - info->min) * normalized);
 }
 
 void upl_param_begin_gesture(Upl_Plugin *plugin, uint32_t index)
@@ -112,6 +119,9 @@ void upl_param_text(Upl_Plugin *plugin, uint32_t index, double value, char *buff
 		buffer[0] = '\0';
 		return;
 	}
+
+	if (upl_descriptor.param_text && upl_descriptor.param_text(index, value, buffer, size))
+		return;
 
 	const Upl_ParamInfo *info = &upl_descriptor.params[index];
 	const bool stepped = (info->flags & (UPL_PARAM_STEPPED | UPL_PARAM_BYPASS)) != 0;
@@ -339,7 +349,8 @@ static void upl__process_range(Upl_Plugin *plugin, const clap_process_t *process
 		.input_channels = input_channels,
 		.output_channels = output_channels,
 		.frame_count = frames,
-		.sample_rate = plugin->sample_rate
+		.sample_rate = plugin->sample_rate,
+		.tempo = process->transport && (process->transport->flags & CLAP_TRANSPORT_HAS_TEMPO) ? process->transport->tempo : 0.0
 	};
 	upl_descriptor.process(plugin, &block);
 }
