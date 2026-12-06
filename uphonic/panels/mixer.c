@@ -22,8 +22,30 @@ Uph_MixerPendingMove;
 
 typedef struct
 {
+	Uph_ActionTrackRef source;
+	uint32_t index;
+	Naui_Vec2 press_position;
+	bool pending;
+	bool active;
+}
+Uph_MixerEffectDrag;
+
+typedef struct
+{
+	Uph_Track *track;
+	uint32_t index;
+	Leaf_BoundingBox box;
+	bool in_list;
+	bool valid;
+	bool blocked;
+}
+Uph_MixerEffectDropTarget;
+
+typedef struct
+{
 	Uph_MixerDrag drag;
 	Uph_MixerPendingMove pending_move;
+	Uph_MixerEffectDrag effect_drag;
 
 	Uph_Track *rename_track;
 	Naui_String rename_old_name;
@@ -340,7 +362,17 @@ static bool uph_mixer_effect_add_button(const char *label, const Leaf_ID id)
 	return hovered && naui_mouse_pressed(NAUI_MOUSE_LEFT);
 }
 
-static void uph_mixer_render_effect_row(Uph_EffectPlugin *effect, const uint32_t index, const uint32_t count, Uph_UIMenuID context_menu, int32_t *move_from, int32_t *move_to)
+static void uph__mixer_effect_drag_begin(const Uph_Track *strip, uint32_t index)
+{
+	uph__mixer_state.effect_drag = (Uph_MixerEffectDrag){
+		.source = uph_action_track_ref(strip),
+		.index = index,
+		.press_position = { (float)naui_mouse_x(), (float)naui_mouse_y() },
+		.pending = true
+	};
+}
+
+static void uph_mixer_render_effect_row(Uph_Track *strip, Uph_EffectPlugin *effect, const uint32_t index, const uint32_t count, const bool dragged, Uph_UIMenuID context_menu, int32_t *move_from, int32_t *move_to)
 {
 	Uph_MixerState *state = &uph__mixer_state;
 	const int32_t font_size = NAUI_DPI(UPH_UI_FONT_SIZE);
@@ -372,6 +404,7 @@ static void uph_mixer_render_effect_row(Uph_EffectPlugin *effect, const uint32_t
 		.child_alignment = { .x = LEAF_ALIGN_X_LEFT, .y = LEAF_ALIGN_Y_CENTER },
 		.rounding = LEAF_ROUNDING_FIXED(NAUI_DPI(UPH_UI_FRAME_ROUNDING), LEAF_CORNER_ALL),
 		.child_gap = NAUI_DPI(UPH_MIXER_EFFECT_ROW_GAP),
+		.transparency = dragged ? 0.5f : 0.0f,
 		.direction = LEAF_DIRECTION_HORIZONTAL
 	})
 	{
@@ -418,16 +451,11 @@ static void uph_mixer_render_effect_row(Uph_EffectPlugin *effect, const uint32_t
 		}
 	}
 
-	if (effect->plugin.loaded && uph_ui_widget_hovered(id))
+	if (!uph_plugin_loading(&effect->plugin) && uph_ui_widget_hovered(id))
 	{
 		naui_set_cursor(NAUI_CURSOR_HAND);
 		if (naui_mouse_pressed(NAUI_MOUSE_LEFT))
-		{
-			if (uph_plugin_window_visible(&effect->plugin))
-				uph_plugin_hide_window(&effect->plugin);
-			else
-				uph_plugin_show_window(&effect->plugin);
-		}
+			uph__mixer_effect_drag_begin(strip, index);
 	}
 }
 
@@ -557,8 +585,10 @@ static void uph_mixer_render_effect_list(void)
 				.child_gap = NAUI_DPI(UPH_MIXER_EFFECT_LIST_GAP)
 			})
 			{
+				const Uph_MixerEffectDrag *drag = &state->effect_drag;
+				const bool dragging_here = drag->active && uph_action_track_resolve(drag->source) == strip;
 				for (uint32_t i = 0; i < effect_count; i++)
-					uph_mixer_render_effect_row(&strip->effects[i], i, effect_count, context_menu, &move_from, &move_to);
+					uph_mixer_render_effect_row(strip, &strip->effects[i], i, effect_count, dragging_here && drag->index == i, context_menu, &move_from, &move_to);
 			}
 			uph_ui_end_scroll_container(&scroll_container);
 		}
@@ -628,6 +658,208 @@ static void uph_mixer_render_effect_panel(void)
 		{
 			uph_mixer_render_effect_list();
 		}
+	}
+}
+
+static bool uph__mixer_effect_has_lanes(const Uph_Track *track, const Uph_Plugin *plugin)
+{
+	for (uint32_t i = 0; i < (uint32_t)naui_list_len(track->subtracks); i++)
+	{
+		if (uph_resources_lane_targets_plugin(&track->subtracks[i], plugin))
+			return true;
+	}
+
+	return false;
+}
+
+static Uph_Track *uph__mixer_hovered_strip_in(Naui_List(Uph_Track) tracks)
+{
+	for (uint32_t i = 0; i < (uint32_t)naui_list_len(tracks); i++)
+	{
+		Uph_Track *track = &tracks[i];
+		if (track->type == UPH_RESOURCE_AUTOMATION)
+			continue;
+
+		if (leaf_hovered_clipped(leaf_id_indexed("uph_mixer_track", (uint64_t)track)))
+			return track;
+
+		Uph_Track *found = uph__mixer_hovered_strip_in(track->subtracks);
+		if (found)
+			return found;
+	}
+
+	return NULL;
+}
+
+static Uph_MixerEffectDropTarget uph__mixer_find_effect_drop(Uph_Track *source)
+{
+	const Uph_MixerEffectDrag *drag = &uph__mixer_state.effect_drag;
+	Uph_MixerEffectDropTarget target = { 0 };
+	if (!naui_panel_is_hovered(uph_state.panels.mixer))
+		return target;
+
+	const uint32_t count = (uint32_t)naui_list_len(source->effects);
+	if (leaf_hovered(leaf_id("uph_mixer_effect_panel")))
+	{
+		const float mouse_y = (float)naui_mouse_y();
+		const float gap = NAUI_DPI(UPH_MIXER_EFFECT_LIST_GAP);
+		target.track = source;
+		target.in_list = true;
+		target.index = count;
+		for (uint32_t i = 0; i < count; i++)
+		{
+			const Leaf_BoundingBox row = leaf_get_bounding_box(leaf_id_indexed("uph_effect_list_item", i));
+			target.box = (Leaf_BoundingBox){ .x = row.x, .y = row.y - gap * 0.5f, .width = row.width };
+			if (mouse_y < row.y + row.height * 0.5f)
+			{
+				target.index = i;
+				break;
+			}
+
+			target.box.y = row.y + row.height + gap * 0.5f;
+		}
+
+		target.valid = count > 0 && target.index != drag->index && target.index != drag->index + 1;
+		return target;
+	}
+
+	Uph_Track *strip = NULL;
+	Uph_Track *master = uph_resources_master_track();
+	if (master && leaf_hovered_clipped(leaf_id_indexed("uph_mixer_track", (uint64_t)master)))
+		strip = master;
+	else
+		strip = uph__mixer_hovered_strip_in(uph_state.project.tracks);
+
+	if (!strip || strip == source)
+		return target;
+
+	const float inset = NAUI_DPI(UPH_MIXER_STRIP_INSET);
+	const Leaf_BoundingBox box = leaf_get_bounding_box(leaf_id_indexed("uph_mixer_track", (uint64_t)strip));
+	target.track = strip;
+	target.index = (uint32_t)naui_list_len(strip->effects);
+	target.box = (Leaf_BoundingBox){ .x = box.x + inset, .y = box.y + inset, .width = box.width - inset * 2.0f, .height = box.height - inset * 2.0f };
+	target.blocked = uph__mixer_effect_has_lanes(source, &source->effects[drag->index].plugin);
+	target.valid = !target.blocked;
+	return target;
+}
+
+static void uph__mixer_effect_move(Uph_Track *source, uint32_t from, Uph_Track *dest, uint32_t to)
+{
+	const float step = NAUI_DPI(UPH_MIXER_EFFECT_ROW_HEIGHT) + NAUI_DPI(UPH_MIXER_EFFECT_LIST_GAP);
+	Uph_EffectPlugin moved = source->effects[from];
+
+	uph_audio_engine_lock();
+	naui_list_remove(source->effects, from);
+	if (dest == source)
+		naui_list_insert(source->effects, moved, to > from ? to - 1 : to);
+	else
+		naui_list_push(dest->effects, moved);
+	uph_audio_engine_unlock();
+
+	if (dest != source)
+	{
+		dest->effects[naui_list_len(dest->effects) - 1].visual.y = 0.0f;
+		for (uint32_t i = from; i < (uint32_t)naui_list_len(source->effects); i++)
+			source->effects[i].visual.y += step;
+		return;
+	}
+
+	const uint32_t placed = to > from ? to - 1 : to;
+	const uint32_t first = NAUI_MIN(from, placed);
+	const uint32_t last = NAUI_MAX(from, placed);
+	for (uint32_t i = first; i <= last; i++)
+	{
+		const uint32_t previous = i == placed ? from : placed > from ? i + 1 : i - 1;
+		source->effects[i].visual.y += ((float)previous - (float)i) * step;
+	}
+}
+
+static void uph__mixer_update_effect_drag(void)
+{
+	Uph_MixerEffectDrag *drag = &uph__mixer_state.effect_drag;
+	if (!drag->pending && !drag->active)
+		return;
+
+	Uph_Track *source = uph_action_track_resolve(drag->source);
+	if (!source || drag->index >= (uint32_t)naui_list_len(source->effects) || naui_key_pressed(NAUI_KEY_ESCAPE)
+		|| uph_plugin_loading(&source->effects[drag->index].plugin))
+	{
+		*drag = (Uph_MixerEffectDrag){ 0 };
+		return;
+	}
+
+	Uph_EffectPlugin *effect = &source->effects[drag->index];
+	const Naui_Vec2 mouse = { (float)naui_mouse_x(), (float)naui_mouse_y() };
+	const bool mouse_down = naui_mouse_down(NAUI_MOUSE_LEFT);
+
+	if (drag->pending)
+	{
+		if (!mouse_down)
+		{
+			if (effect->plugin.loaded && uph_plugin_window_visible(&effect->plugin))
+				uph_plugin_hide_window(&effect->plugin);
+			else if (effect->plugin.loaded)
+				uph_plugin_show_window(&effect->plugin);
+
+			*drag = (Uph_MixerEffectDrag){ 0 };
+			return;
+		}
+
+		const float dx = mouse.x - drag->press_position.x;
+		const float dy = mouse.y - drag->press_position.y;
+		const int32_t threshold = NAUI_DPI(UPH_MIXER_DRAG_THRESHOLD);
+		if (dx * dx + dy * dy < threshold * threshold)
+			return;
+
+		drag->pending = false;
+		drag->active = true;
+	}
+
+	const Uph_MixerEffectDropTarget target = uph__mixer_find_effect_drop(source);
+	if (!mouse_down)
+	{
+		if (target.valid)
+			uph__mixer_effect_move(source, drag->index, target.track, target.index);
+
+		*drag = (Uph_MixerEffectDrag){ 0 };
+		return;
+	}
+
+	naui_set_cursor(target.blocked ? NAUI_CURSOR_NOT_ALLOWED : NAUI_CURSOR_HAND);
+
+	if (target.valid && target.in_list)
+	{
+		leaf({
+			.size = { .width = LEAF_SIZE_FIXED(target.box.width), .height = LEAF_SIZE_FIXED(NAUI_DPI(3)) },
+			.color = uph_state.colors.ui_slider_fill,
+			.floating = { .offset = { .x = target.box.x, .y = target.box.y - NAUI_DPI(1.5f) } },
+			.rounding = LEAF_ROUNDING_FULL(LEAF_CORNER_ALL),
+			.positioning = LEAF_POSITIONING_FLOATING_TO_ROOT
+		});
+	}
+	else if (target.valid)
+	{
+		leaf({
+			.size = { .width = LEAF_SIZE_FIXED(target.box.width), .height = LEAF_SIZE_FIXED(target.box.height) },
+			.border = { .width = NAUI_DPI(2), .sides = LEAF_SIDE_ALL, .color = uph_state.colors.ui_slider_fill },
+			.floating = { .offset = { .x = target.box.x, .y = target.box.y } },
+			.rounding = LEAF_ROUNDING_FIXED(NAUI_DPI(UPH_MIXER_CARD_ROUNDING), LEAF_CORNER_ALL),
+			.positioning = LEAF_POSITIONING_FLOATING_TO_ROOT
+		});
+	}
+
+	leaf({
+		.padding = LEAF_PADDING_AXES(NAUI_DPI(8), NAUI_DPI(4)),
+		.color = uph_state.colors.ui_dropdown_bg,
+		.floating = { .offset = { .x = mouse.x + NAUI_DPI(12), .y = mouse.y + NAUI_DPI(12) } },
+		.rounding = LEAF_ROUNDING_FIXED(NAUI_DPI(UPH_UI_FRAME_ROUNDING), LEAF_CORNER_ALL),
+		.positioning = LEAF_POSITIONING_FLOATING_TO_ROOT
+	})
+	{
+		leaf_text(effect->plugin.name.data, {
+			.color = uph_state.colors.ui_text,
+			.font_size = LEAF_SIZE_FIXED(NAUI_DPI(UPH_UI_FONT_SIZE))
+		});
 	}
 }
 
@@ -1632,5 +1864,6 @@ static void uph_mixer_on_update(void)
 		}
 
 		uph_mixer_render_effect_panel();
+		uph__mixer_update_effect_drag();
 	}
 }

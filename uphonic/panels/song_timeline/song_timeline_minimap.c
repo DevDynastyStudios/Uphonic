@@ -1,6 +1,8 @@
 #define UPH_SONG_TIMELINE_MINIMAP_HEIGHT 30
 #define UPH_SONG_TIMELINE_TIME_DISPLAY_SCALE 1.3f
 #define UPH_SONG_TIMELINE_MINIMAP_INSET 2
+#define UPH_SONG_TIMELINE_CARD_ROUNDING 6
+#define UPH_SONG_TIMELINE_CARD_INSET 2
 
 typedef struct
 {
@@ -239,6 +241,7 @@ void uph_song_timeline_render_time_display(void)
 			.color = uph_state.colors.song_timeline_ruler_border
 		},
 		.color = uph_state.colors.song_timeline_header,
+		.rounding = LEAF_ROUNDING_FIXED(NAUI_DPI(UPH_SONG_TIMELINE_CARD_ROUNDING - UPH_SONG_TIMELINE_CARD_INSET), LEAF_CORNER_TL),
 		.child_alignment = { .x = LEAF_ALIGN_X_LEFT, .y = LEAF_ALIGN_Y_CENTER },
 		.direction = LEAF_DIRECTION_HORIZONTAL,
 		.positioning = LEAF_POSITIONING_FLOATING_TO_PARENT
