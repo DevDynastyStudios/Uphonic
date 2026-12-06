@@ -688,6 +688,9 @@ void uph_song_timeline_begin_block_drag(Uph_Track *track, uint32_t block_index, 
 	uph_state.shared.song_timeline_current_block_length = block->length_beats;
 	uph_state.shared.song_timeline_current_block_start_offset = block->start_offset_beats;
 	uph_state.shared.current_pattern_updated = false;
+
+	if (block->type == UPH_RESOURCE_PATTERN && uph_midi_preview_is_voice_candidate(track))
+		uph_midi_preview_set_voice(track);
 }
 
 void uph_song_timeline_apply_group_drag(const Uph_TimelineBlock *grabbed)
