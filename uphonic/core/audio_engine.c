@@ -2616,6 +2616,7 @@ static void uph_audio_engine_render_callback(ma_device *device, void *output, co
             routed[f * 2 + 1] = captured[f * input_channels + right];
         }
         input_f = routed;
+        uph_voice_input_feed(routed, frame_count, engine_sample_rate);
     }
 
     uph_midi_recorder_process(playhead_start_beat, frame_count, engine_sample_rate, bpm, is_playing);

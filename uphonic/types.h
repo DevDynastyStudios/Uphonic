@@ -79,6 +79,14 @@ typedef struct Uph_MIDISettings
 	bool midi_thru_enabled;
 	bool record_over_dub;
 	bool record_quantize;
+
+	float voice_gate_db;
+	int32_t voice_latency_ms;
+	uint8_t voice_chord_type;
+	bool voice_scale_snap;
+	bool voice_split_repeats;
+	bool voice_chord_enabled;
+	bool voice_chord_top;
 }
 Uph_MIDISettings;
 

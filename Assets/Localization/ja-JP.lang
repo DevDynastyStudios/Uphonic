@@ -198,6 +198,8 @@
 	"midi.pedal.sostenuto": "ソステヌート",
 	"midi.pedal.soft": "ソフト",
 
+	"midi.toolbox.chords": "コード：",
+	"midi.toolbox.sing.no_input": "入力なし",
 	"midi.toolbox.voice": "試聴トラック：",
 	"midi.toolbox.voice.none": "なし",
 
@@ -363,6 +365,16 @@
 	"settings.midi.quantize_grid": "クオンタイズグリッド",
 	"settings.midi.record_quantize": "録音中にクオンタイズ",
 	"settings.midi.recording": "録音",
+	"settings.midi.sing": "歌声ノート入力",
+	"settings.midi.sing_chord_type": "コードタイプ",
+	"settings.midi.sing_chord_voicing": "歌った音は",
+	"settings.midi.sing_chords": "コードモード",
+	"settings.midi.sing_latency": "レイテンシー補正",
+	"settings.midi.sing_snap": "スケールにスナップ",
+	"settings.midi.sing_split_repeats": "同音の連続を分割",
+	"settings.midi.sing_threshold": "入力しきい値",
+	"settings.midi.sing_voicing.root": "ルート",
+	"settings.midi.sing_voicing.top": "最高音",
 	"settings.midi.thru": "MIDIスルー",
 
 	"settings.page.audio": "オーディオ",
@@ -500,5 +512,11 @@
 	"timer.minutes": "分",
 	"timer.seconds": "秒",
 
-	"uphonic.title": "Uphonic"
+	"uphonic.title": "Uphonic",
+	"voice.chord.off": "オフ",
+	"voice.chord.power": "パワーコード",
+	"voice.chord.seventh": "セブンス",
+	"voice.chord.sus2": "Sus2",
+	"voice.chord.sus4": "Sus4",
+	"voice.chord.triad": "トライアド"
 }
