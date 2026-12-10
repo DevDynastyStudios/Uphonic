@@ -80,7 +80,7 @@ void uph_midi_editor_emit_note_shockwave(Uph_ResourceIndex pattern_index, const 
 
 static double uph__midi_editor_block_origin(const Uph_TimelineBlock *block)
 {
-	return block->start_beat - block->start_offset_beats;
+	return block->start_beat - block->start_offset;
 }
 
 void uph_midi_editor_set_ghost_anchor(const Uph_Track *track, uint32_t block_index)

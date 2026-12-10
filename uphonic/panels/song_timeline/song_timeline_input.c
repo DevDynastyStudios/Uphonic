@@ -201,8 +201,8 @@ static void uph__song_timeline_move_selected_rows(int32_t offset)
 			Uph_ActionBlockTransform data = {
 				.src_track = selected[i - 1].track, .src_index = selected[i - 1].index,
 				.dst_track = uph_action_track_ref(targets[i - 1]), .dst_index = (uint32_t)naui_list_len(targets[i - 1]->blocks),
-				.old_start = block->start_beat, .old_length = block->length_beats, .old_offset = block->start_offset_beats,
-				.new_start = block->start_beat, .new_length = block->length_beats, .new_offset = block->start_offset_beats
+				.old_start = block->start_beat, .old_length = block->length_beats, .old_offset = block->start_offset,
+				.new_start = block->start_beat, .new_length = block->length_beats, .new_offset = block->start_offset
 			};
 			naui_action_execute_stack(UPH_ACTION_BLOCK_MOVE, data);
 		}

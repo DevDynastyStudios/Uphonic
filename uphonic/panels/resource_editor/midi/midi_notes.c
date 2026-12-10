@@ -23,7 +23,7 @@ void uph_midi_notes_render_ghost_block(Leaf_BoundingBox box, const Uph_MidiView 
 	const Uph_MidiPattern *pattern = &uph_state.project.midi_patterns[block->resource_index];
 	const double block_start = block->start_beat - anchor_origin;
 	const double block_end = block_start + block->length_beats;
-	const double note_shift = block->start_beat - block->start_offset_beats - anchor_origin;
+	const double note_shift = block->start_beat - block->start_offset - anchor_origin;
 	color.a = UPH_MIDI_NOTE_GHOST_ALPHA;
 
 	for (uint32_t i = 0; i < naui_list_len(pattern->notes); i++)

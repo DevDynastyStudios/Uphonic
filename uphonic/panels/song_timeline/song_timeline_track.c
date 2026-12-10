@@ -74,7 +74,7 @@ static void uph__song_timeline_update_track_timeline_drag(Leaf_BoundingBox bbox,
 			automation_size,
 			track,
 			i,
-			blocks[i].start_offset_beats,
+			blocks[i].start_offset,
 			blocks[i].resource_index
 		);
 		automation_edit->active = true;
@@ -114,17 +114,21 @@ static void uph__song_timeline_update_track_timeline_drag(Leaf_BoundingBox bbox,
 				double new_start = uph_snap_beat_round(mouse_beat, state->snap_resolution, state->zoom.x);
 				double end_beat = drag->initial_start_beat + drag->initial_length_beats;
 
-				const double earliest_start_beat = drag->initial_start_beat - drag->initial_start_offset_beats;
-				new_start = fmax(new_start, earliest_start_beat);
+				const Uph_TimelineBlock initial = {
+					.type = blocks[i].type,
+					.resource_index = blocks[i].resource_index,
+					.start_beat = drag->initial_start_beat,
+					.start_offset = drag->initial_start_offset
+				};
+				new_start = fmax(new_start, uph_block_earliest_start(&initial));
 				new_start = fmin(new_start, end_beat - division);
-				const double delta_beats = new_start - drag->initial_start_beat;
 
 				blocks[i].start_beat = new_start;
 				blocks[i].length_beats = end_beat - new_start;
-				blocks[i].start_offset_beats = drag->initial_start_offset_beats + delta_beats;
+				blocks[i].start_offset = uph_block_trimmed_offset(&initial, new_start);
 				
 				uph_state.shared.song_timeline_current_block_length = blocks[i].length_beats;
-				uph_state.shared.song_timeline_current_block_start_offset = blocks[i].start_offset_beats;
+				uph_state.shared.song_timeline_current_block_start_offset = blocks[i].start_offset;
 				uph_state.shared.current_pattern_updated = false;
 
 				naui_set_cursor(NAUI_CURSOR_RESIZE_EW);
@@ -139,7 +143,7 @@ static void uph__song_timeline_update_track_timeline_drag(Leaf_BoundingBox bbox,
 				blocks[i].length_beats = new_length;
 
 				uph_state.shared.song_timeline_current_block_length = blocks[i].length_beats;
-				uph_state.shared.song_timeline_current_block_start_offset = blocks[i].start_offset_beats;
+				uph_state.shared.song_timeline_current_block_start_offset = blocks[i].start_offset;
 				uph_state.shared.current_pattern_updated = false;
 
 				naui_set_cursor(NAUI_CURSOR_RESIZE_EW);
@@ -219,7 +223,7 @@ static void uph__song_timeline_update_track_timeline_drag(Leaf_BoundingBox bbox,
 						automation_size,
 						track,
 						i,
-						blocks[i].start_offset_beats,
+						blocks[i].start_offset,
 						blocks[i].resource_index
 					);
 					automation_edit->active = true;

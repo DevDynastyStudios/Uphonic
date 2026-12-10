@@ -493,6 +493,11 @@ static bool uph_io_save_track_meta(const Uph_Track* track, const Naui_Path track
 	return written;
 }
 
+static bool uph_io_block_offset_in_seconds(Uph_ResourceType type, size_t resource_index, const Uph_Project* project)
+{
+	return type == UPH_RESOURCE_SAMPLE && resource_index < (size_t)naui_list_len(project->samples) && !project->samples[resource_index].follow_tempo;
+}
+
 static bool uph_io_save_track_blocks(const Uph_Track* track, const Naui_Path track_dir)
 {
 	Naui_Json json = naui_json_result_create();
@@ -505,7 +510,8 @@ static bool uph_io_save_track_blocks(const Uph_Track* track, const Naui_Path tra
 		naui_json_set_string(&json, entry, "type", uph_io_resource_type_name(block->type));
 		naui_json_set_number(&json, entry, "resource_index", (double)block->resource_index);
 		naui_json_set_number(&json, entry, "start_beat", block->start_beat);
-		naui_json_set_number(&json, entry, "start_offset_beats", block->start_offset_beats);
+		const bool offset_in_seconds = uph_io_block_offset_in_seconds(block->type, block->resource_index, &uph_state.project);
+		naui_json_set_number(&json, entry, offset_in_seconds ? "start_offset_seconds" : "start_offset_beats", block->start_offset);
 		naui_json_set_number(&json, entry, "length_beats", block->length_beats);
 	}
 
@@ -1425,7 +1431,7 @@ static bool uph_io_load_track_blocks(Uph_Track* track, const Naui_Path load_dir,
 		const Uph_ResourceType type = uph_io_resource_type_from_name(naui_json_get_string(naui_json_object_get(value, "type"), "none"));
 		const double index = naui_json_get_number(naui_json_object_get(value, "resource_index"), -1.0);
 		const double start = naui_json_get_number(naui_json_object_get(value, "start_beat"), NAN);
-		const double offset = naui_json_get_number(naui_json_object_get(value, "start_offset_beats"), 0.0);
+		double offset = naui_json_get_number(naui_json_object_get(value, "start_offset_beats"), 0.0);
 		const double length = naui_json_get_number(naui_json_object_get(value, "length_beats"), NAN);
 
 		size_t resource_count = 0;
@@ -1443,9 +1449,15 @@ static bool uph_io_load_track_blocks(Uph_Track* track, const Naui_Path load_dir,
 			continue;
 		}
 
+		const Naui_JsonValue* offset_seconds = naui_json_object_get(value, "start_offset_seconds");
+		if (offset_seconds)
+			offset = naui_json_get_number(offset_seconds, 0.0);
+		else if (uph_io_block_offset_in_seconds(type, (size_t)index, project))
+			offset = offset * 60.0 / (double)project->bpm;
+
 		naui_list_push(track->blocks, ((Uph_TimelineBlock){
 			.start_beat = start,
-			.start_offset_beats = offset,
+			.start_offset = offset,
 			.length_beats = length,
 			.resource_index = (Uph_ResourceIndex)index,
 			.type = type

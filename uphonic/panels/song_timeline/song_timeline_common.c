@@ -45,7 +45,7 @@ typedef struct
 	double initial_drag_beat_offset;
 	double initial_start_beat;
 	double initial_length_beats;
-	double initial_start_offset_beats;
+	double initial_start_offset;
 	uint32_t block_index;
 	Uph_Track *track;
 	Uph_ActionTrackRef source_track;

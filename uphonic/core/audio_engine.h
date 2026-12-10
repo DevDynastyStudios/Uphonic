@@ -44,8 +44,22 @@ double uph_sample_effective_time_scale(
 double uph_sample_block_source_seconds(
 	const Uph_Sample *sample,
 	double block_start_beat,
-	double start_offset_beats,
+	double start_offset,
 	double beat
+);
+
+double uph_block_trimmed_offset(
+	const Uph_TimelineBlock *block,
+	double new_start_beat
+);
+
+double uph_block_earliest_start(
+	const Uph_TimelineBlock *block
+);
+
+void uph_sample_convert_block_offsets(
+	Uph_ResourceIndex index,
+	const Uph_Sample *before
 );
 
 double uph_sample_block_length_beats(

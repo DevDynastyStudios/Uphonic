@@ -1,6 +1,6 @@
 static bool uph__song_timeline_block_geometry_equal(const Uph_TimelineBlock *a, const Uph_TimelineBlock *b)
 {
-	return a->start_beat == b->start_beat && a->length_beats == b->length_beats && a->start_offset_beats == b->start_offset_beats;
+	return a->start_beat == b->start_beat && a->length_beats == b->length_beats && a->start_offset == b->start_offset;
 }
 
 static Uph_TimelineBlock *uph__song_timeline_group_block(const Uph_DraggingBlockState *drag, uint32_t k)
@@ -260,7 +260,7 @@ static void uph__song_timeline_drag_restore_source(Uph_DraggingBlockState *drag)
 
 			track->blocks[snapshot->index].start_beat = snapshot->block.start_beat;
 			track->blocks[snapshot->index].length_beats = snapshot->block.length_beats;
-			track->blocks[snapshot->index].start_offset_beats = snapshot->block.start_offset_beats;
+			track->blocks[snapshot->index].start_offset = snapshot->block.start_offset;
 		}
 		return;
 	}
@@ -271,7 +271,7 @@ static void uph__song_timeline_drag_restore_source(Uph_DraggingBlockState *drag)
 
 	block.start_beat = drag->initial_start_beat;
 	block.length_beats = drag->initial_length_beats;
-	block.start_offset_beats = drag->initial_start_offset_beats;
+	block.start_offset = drag->initial_start_offset;
 
 	Uph_Track *source = uph_action_track_resolve(drag->source_track);
 	if (source)
@@ -314,7 +314,7 @@ static bool uph__song_timeline_finish_drag_to_new_tracks(Uph_DraggingBlockState 
 			.initial = {
 				.start_beat = drag->initial_start_beat,
 				.length_beats = drag->initial_length_beats,
-				.start_offset_beats = drag->initial_start_offset_beats
+				.start_offset = drag->initial_start_offset
 			},
 			.block = drag->track->blocks[drag->block_index]
 		};
@@ -370,8 +370,8 @@ static bool uph__song_timeline_finish_drag_to_new_tracks(Uph_DraggingBlockState 
 		Uph_ActionBlockTransform data = {
 			.src_track = move->source, .src_index = move->source_index - taken_before,
 			.dst_track = destination, .dst_index = dst_index,
-			.old_start = move->initial.start_beat, .old_length = move->initial.length_beats, .old_offset = move->initial.start_offset_beats,
-			.new_start = move->block.start_beat, .new_length = move->block.length_beats, .new_offset = move->block.start_offset_beats
+			.old_start = move->initial.start_beat, .old_length = move->initial.length_beats, .old_offset = move->initial.start_offset,
+			.new_start = move->block.start_beat, .new_length = move->block.length_beats, .new_offset = move->block.start_offset
 		};
 		naui_action_execute_stack(UPH_ACTION_BLOCK_MOVE, data);
 	}
@@ -512,12 +512,12 @@ static void uph__song_timeline_block_fit_to_source(Uph_ActionTrackRef ref, uint3
 {
 	const Uph_DragResource resource = { .type = block->type, .index = block->resource_index };
 	const double length = uph__song_timeline_resource_length(&resource, block->start_beat);
-	if (length <= 0.0 || (block->length_beats == length && block->start_offset_beats == 0.0))
+	if (length <= 0.0 || (block->length_beats == length && block->start_offset == 0.0))
 		return;
 
 	Uph_ActionBlockTransform data = {
 		.src_track = ref, .src_index = block_index, .dst_track = ref, .dst_index = block_index,
-		.old_start = block->start_beat, .old_length = block->length_beats, .old_offset = block->start_offset_beats,
+		.old_start = block->start_beat, .old_length = block->length_beats, .old_offset = block->start_offset,
 		.new_start = block->start_beat, .new_length = length, .new_offset = 0.0
 	};
 	naui_action_execute_stack(UPH_ACTION_BLOCK_RESIZE, data);
@@ -538,8 +538,8 @@ static void uph__song_timeline_block_slice(Uph_ActionTrackRef ref, uint32_t bloc
 
 	Uph_ActionBlockTransform shrink = {
 		.src_track = ref, .src_index = block_index, .dst_track = ref, .dst_index = block_index,
-		.old_start = block.start_beat, .old_length = block.length_beats, .old_offset = block.start_offset_beats,
-		.new_start = block.start_beat, .new_length = step, .new_offset = block.start_offset_beats
+		.old_start = block.start_beat, .old_length = block.length_beats, .old_offset = block.start_offset,
+		.new_start = block.start_beat, .new_length = step, .new_offset = block.start_offset
 	};
 	naui_action_execute_stack(UPH_ACTION_BLOCK_RESIZE, shrink);
 
@@ -549,7 +549,7 @@ static void uph__song_timeline_block_slice(Uph_ActionTrackRef ref, uint32_t bloc
 		Uph_ActionBlockCreate piece = { .track = ref, .block_index = (uint32_t)naui_list_len(track->blocks), .block = block };
 		piece.block.start_beat = block.start_beat + local;
 		piece.block.length_beats = fmin(step, block.length_beats - local);
-		piece.block.start_offset_beats = block.start_offset_beats + local;
+		piece.block.start_offset = uph_block_trimmed_offset(&block, piece.block.start_beat);
 		piece.block.visual.lifetime = 0.0f;
 		naui_action_execute_stack(UPH_ACTION_BLOCK_CREATE, piece);
 	}
@@ -572,7 +572,7 @@ Uph_TimelineBlock uph_song_timeline_block_create(double start_beat, uint32_t res
 
 	Uph_TimelineBlock block = {
 		.start_beat = start_beat,
-		.start_offset_beats = uph_state.shared.song_timeline_current_block_start_offset,
+		.start_offset = uph_state.shared.song_timeline_current_block_start_offset,
 		.length_beats = uph_state.shared.song_timeline_current_block_length,
 		.resource_index = resource_index,
 		.type = block_type
@@ -650,7 +650,7 @@ void uph_song_timeline_begin_block_drag(Uph_Track *track, uint32_t block_index, 
 	drag->mode = mode;
 	drag->initial_start_beat = block->start_beat;
 	drag->initial_length_beats = block->length_beats;
-	drag->initial_start_offset_beats = block->start_offset_beats;
+	drag->initial_start_offset = block->start_offset;
 	drag->initial_drag_beat_offset = block->start_beat - mouse_beat;
 	uph_midi_editor_set_ghost_anchor(track, block_index);
 
@@ -686,7 +686,7 @@ void uph_song_timeline_begin_block_drag(Uph_Track *track, uint32_t block_index, 
 	uph_state.shared.selected_resource.type = block->type;
 	uph_state.shared.selected_resource.index = block->resource_index;
 	uph_state.shared.song_timeline_current_block_length = block->length_beats;
-	uph_state.shared.song_timeline_current_block_start_offset = block->start_offset_beats;
+	uph_state.shared.song_timeline_current_block_start_offset = block->start_offset;
 	uph_state.shared.current_pattern_updated = false;
 
 	if (block->type == UPH_RESOURCE_PATTERN && uph_midi_preview_is_voice_candidate(track))
@@ -710,7 +710,7 @@ void uph_song_timeline_apply_group_drag(const Uph_TimelineBlock *grabbed)
 		}
 		else if (drag->mode == UPH_BLOCK_INTERACTION_RESIZE_LEFT)
 		{
-			delta_start = fmax(delta_start, -initial->start_offset_beats);
+			delta_start = fmax(delta_start, uph_block_earliest_start(initial) - initial->start_beat);
 			delta_start = fmin(delta_start, initial->length_beats - division);
 		}
 		else if (drag->mode == UPH_BLOCK_INTERACTION_RESIZE_RIGHT)
@@ -734,7 +734,7 @@ void uph_song_timeline_apply_group_drag(const Uph_TimelineBlock *grabbed)
 		{
 			block->start_beat = snapshot->block.start_beat + delta_start;
 			block->length_beats = snapshot->block.length_beats - delta_start;
-			block->start_offset_beats = snapshot->block.start_offset_beats + delta_start;
+			block->start_offset = uph_block_trimmed_offset(&snapshot->block, block->start_beat);
 		}
 		else if (drag->mode == UPH_BLOCK_INTERACTION_RESIZE_RIGHT)
 		{
@@ -787,8 +787,8 @@ void uph_song_timeline_finish_block_drag(void)
 			Uph_ActionBlockTransform data = {
 				.src_track = move ? uph_action_track_ref(move->src_track) : snapshot->track, .src_index = move ? move->src_index : snapshot->index,
 				.dst_track = move ? uph_action_track_ref(move->dst_track) : snapshot->track, .dst_index = move ? move->dst_index : snapshot->index,
-				.old_start = snapshot->block.start_beat, .old_length = snapshot->block.length_beats, .old_offset = snapshot->block.start_offset_beats,
-				.new_start = block->start_beat, .new_length = block->length_beats, .new_offset = block->start_offset_beats,
+				.old_start = snapshot->block.start_beat, .old_length = snapshot->block.length_beats, .old_offset = snapshot->block.start_offset,
+				.new_start = block->start_beat, .new_length = block->length_beats, .new_offset = block->start_offset,
 				.applied_live = true
 			};
 			naui_action_execute_stack(transform_action, data);
@@ -813,7 +813,7 @@ void uph_song_timeline_finish_block_drag(void)
 		const Uph_TimelineBlock initial = {
 			.start_beat = drag->initial_start_beat,
 			.length_beats = drag->initial_length_beats,
-			.start_offset_beats = drag->initial_start_offset_beats
+			.start_offset = drag->initial_start_offset
 		};
 
 		if (moved_track || !uph__song_timeline_block_geometry_equal(block, &initial))
@@ -821,8 +821,8 @@ void uph_song_timeline_finish_block_drag(void)
 			Uph_ActionBlockTransform data = {
 				.src_track = drag->source_track, .src_index = drag->source_index,
 				.dst_track = destination, .dst_index = drag->block_index,
-				.old_start = initial.start_beat, .old_length = initial.length_beats, .old_offset = initial.start_offset_beats,
-				.new_start = block->start_beat, .new_length = block->length_beats, .new_offset = block->start_offset_beats,
+				.old_start = initial.start_beat, .old_length = initial.length_beats, .old_offset = initial.start_offset,
+				.new_start = block->start_beat, .new_length = block->length_beats, .new_offset = block->start_offset,
 				.applied_live = true
 			};
 			naui_action_execute_stack(transform_action, data);

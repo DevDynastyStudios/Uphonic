@@ -179,7 +179,7 @@ enum
 typedef struct
 {
 	double start_beat;
-	double start_offset_beats;
+	double start_offset;
 	double length_beats;
 	struct
 	{

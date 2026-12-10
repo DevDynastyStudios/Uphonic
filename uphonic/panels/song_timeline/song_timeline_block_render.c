@@ -133,7 +133,7 @@ static void uph__song_timeline_render_block_content(Leaf_BoundingBox box, Uph_Bl
 			size,
 			data->color,
 			state->zoom.x,
-			block->start_offset_beats,
+			block->start_offset,
 			visible_bbox,
 			&uph_state.project.samples[block->resource_index],
 			block
@@ -145,7 +145,7 @@ static void uph__song_timeline_render_block_content(Leaf_BoundingBox box, Uph_Bl
 			position,
 			size,
 			data->color,
-			block->start_offset_beats,
+			block->start_offset,
 			visible_bbox,
 			&uph_state.project.midi_patterns[block->resource_index]
 		);
@@ -156,7 +156,7 @@ static void uph__song_timeline_render_block_content(Leaf_BoundingBox box, Uph_Bl
 			position,
 			size,
 			data->color,
-			block->start_offset_beats,
+			block->start_offset,
 			visible_bbox,
 			block->resource_index
 		);

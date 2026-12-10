@@ -934,11 +934,13 @@ static void uph__sample_editor_set_tempo_follow(Uph_Sample *sample, Uph_SampleMo
 {
 	const double bpm = uph_state.project.bpm > 0.0f ? (double)uph_state.project.bpm : 120.0;
 	const double scale = uph_sample_effective_time_scale(sample, bpm);
+	const Uph_Sample before = *sample;
 
 	sample->mode = mode;
 	sample->follow_tempo = follow_tempo;
 	sample->tempo_bpm = (float)bpm;
 	sample->time_scale = (float)NAUI_CLAMP(scale, UPH_SAMPLE_EDITOR_TIME_SCALE_MIN, UPH_SAMPLE_EDITOR_TIME_SCALE_MAX);
+	uph_sample_convert_block_offsets((Uph_ResourceIndex)(sample - uph_state.project.samples), &before);
 }
 
 static void uph__sample_editor_render_toolbar(Uph_SampleEditorState *editor)

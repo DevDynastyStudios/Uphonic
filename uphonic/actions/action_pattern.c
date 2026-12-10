@@ -466,7 +466,7 @@ static void uph_pattern_collect_tail_blocks(Uph_ResourceIndex pattern_index, Nau
 	for (uint32_t i = 0; i < (uint32_t)naui_list_len(blocks); i++)
 	{
 		const Uph_TimelineBlock* block = &blocks[i].block;
-		if (block->start_offset_beats + block->length_beats >= pattern_length - 1e-9)
+		if (block->start_offset + block->length_beats >= pattern_length - 1e-9)
 			naui_list_push(*out, blocks[i]);
 	}
 
@@ -500,7 +500,7 @@ static bool uph_pattern_stretch_tail_blocks(Uph_ResourceIndex pattern_index, con
 		if (!block)
 			continue;
 
-		block->length_beats = fmax(tail[i].block.length_beats, pattern_length - tail[i].block.start_offset_beats);
+		block->length_beats = fmax(tail[i].block.length_beats, pattern_length - tail[i].block.start_offset);
 		stretched |= block->length_beats != tail[i].block.length_beats;
 	}
 
@@ -517,8 +517,8 @@ static void uph_pattern_commit_tail_blocks(const Naui_List(Uph_ActionBlockSnapsh
 
 		Uph_ActionBlockTransform data = {
 			.src_track = tail[i].track, .src_index = tail[i].index, .dst_track = tail[i].track, .dst_index = tail[i].index,
-			.old_start = tail[i].block.start_beat, .old_length = tail[i].block.length_beats, .old_offset = tail[i].block.start_offset_beats,
-			.new_start = block->start_beat, .new_length = block->length_beats, .new_offset = block->start_offset_beats,
+			.old_start = tail[i].block.start_beat, .old_length = tail[i].block.length_beats, .old_offset = tail[i].block.start_offset,
+			.new_start = block->start_beat, .new_length = block->length_beats, .new_offset = block->start_offset,
 			.applied_live = true
 		};
 		naui_action_execute_stack(UPH_ACTION_BLOCK_RESIZE, data);

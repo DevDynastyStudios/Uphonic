@@ -121,7 +121,7 @@ static bool uph_block_relocate(Uph_ActionTrackRef from, uint32_t from_index, Uph
 
 	block.start_beat = start;
 	block.length_beats = length;
-	block.start_offset_beats = offset;
+	block.start_offset = offset;
 	uph_block_list_insert(target, to_index, block);
 	return true;
 }
@@ -465,15 +465,15 @@ static bool uph_block_cut(Uph_ActionTrackRef ref, uint32_t block_index, double c
 	naui_action_group_start(UPH_ACTION_BLOCK_CUT_GROUP);
 	Uph_ActionBlockTransform shrink = {
 		.src_track = ref, .src_index = block_index, .dst_track = ref, .dst_index = block_index,
-		.old_start = block.start_beat, .old_length = block.length_beats, .old_offset = block.start_offset_beats,
-		.new_start = block.start_beat, .new_length = left_length, .new_offset = block.start_offset_beats
+		.old_start = block.start_beat, .old_length = block.length_beats, .old_offset = block.start_offset,
+		.new_start = block.start_beat, .new_length = left_length, .new_offset = block.start_offset
 	};
 	naui_action_execute_stack(UPH_ACTION_BLOCK_RESIZE, shrink);
 
 	Uph_ActionBlockCreate right = { .track = ref, .block_index = (uint32_t)naui_list_len(track->blocks), .block = block };
 	right.block.start_beat = cut_beat;
 	right.block.length_beats = right_length;
-	right.block.start_offset_beats = block.start_offset_beats + left_length;
+	right.block.start_offset = uph_block_trimmed_offset(&block, cut_beat);
 	naui_action_execute_stack(UPH_ACTION_BLOCK_CREATE, right);
 
 	naui_action_group_end();
@@ -498,8 +498,8 @@ static void uph_block_shift_selected(double delta_beats)
 		const Uph_TimelineBlock* block = &selected[i].block;
 		Uph_ActionBlockTransform data = {
 			.src_track = selected[i].track, .src_index = selected[i].index, .dst_track = selected[i].track, .dst_index = selected[i].index,
-			.old_start = block->start_beat, .old_length = block->length_beats, .old_offset = block->start_offset_beats,
-			.new_start = block->start_beat + delta_beats, .new_length = block->length_beats, .new_offset = block->start_offset_beats
+			.old_start = block->start_beat, .old_length = block->length_beats, .old_offset = block->start_offset,
+			.new_start = block->start_beat + delta_beats, .new_length = block->length_beats, .new_offset = block->start_offset
 		};
 		naui_action_execute_stack(UPH_ACTION_BLOCK_MOVE, data);
 	}

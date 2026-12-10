@@ -588,7 +588,7 @@ static void uph_render_sample_block(
     const float gain = uph_sample_gain(sample, data);
 
     const double block_start_seconds = uph_sample_block_beat_to_seconds(block->start_beat, fixed_bpm);
-    const double start_offset_frames = (block_start_seconds - uph_sample_block_beat_to_seconds(block->start_beat - block->start_offset_beats, fixed_bpm)) * sample_rate / time_scale;
+    const double start_offset_frames = block->start_offset * sample_rate;
     const double block_length_frames = (uph_sample_block_beat_to_seconds(block->start_beat + block->length_beats, fixed_bpm) - block_start_seconds) * sample_rate;
     const double first_out_pos       = (uph_sample_block_beat_to_seconds(buffer_start_beat, fixed_bpm) - block_start_seconds) * sample_rate;
 
@@ -607,7 +607,7 @@ static void uph_render_sample_block(
     if (sample->follow_tempo)
     {
         const double frames_per_beat = 60.0 / (uph__sample_tempo_bpm(sample) * time_scale) * sample_rate;
-        const double offset_frames = block->start_offset_beats * frames_per_beat;
+        const double offset_frames = block->start_offset * frames_per_beat;
         const double buffer_start_seconds = uph_sample_block_beat_to_seconds(buffer_start_beat, fixed_bpm);
         const double first_beat = (f == 0) ? buffer_start_beat : uph_sample_block_seconds_to_beat(buffer_start_seconds + (double)f / sample_rate, fixed_bpm);
         const double last_beat = uph_sample_block_seconds_to_beat(buffer_start_seconds + (double)frame_count / sample_rate, fixed_bpm);
@@ -717,7 +717,7 @@ static void uph_queue_pattern_block_notes(
         Uph_MidiNote *note = &pattern->notes[n];
 
         double note_start_beat = block->start_beat
-            + (note->start_beat - block->start_offset_beats);
+            + (note->start_beat - block->start_offset);
         double note_end_beat = note_start_beat + note->length_beats;
 
         double block_end_beat = block->start_beat + block->length_beats;
@@ -841,7 +841,7 @@ static void uph_collect_pattern_block_pedals(
 
     if (block->start_beat <= buffer_start_beat && buffer_start_beat < block_end_beat)
     {
-        const double local_beat = buffer_start_beat - block->start_beat + block->start_offset_beats;
+        const double local_beat = buffer_start_beat - block->start_beat + block->start_offset;
         for (Uph_MidiPedalType type = 0; type < UPH_MIDI_PEDAL_COUNT; type++)
         {
             const uint8_t value = uph_midi_pedal_value_before(pattern, type, local_beat, false);
@@ -854,7 +854,7 @@ static void uph_collect_pattern_block_pedals(
         const uint32_t offset = uph_pedal_beat_to_offset(block->start_beat, buffer_start_beat, engine_sample_rate, bpm);
         for (Uph_MidiPedalType type = 0; type < UPH_MIDI_PEDAL_COUNT; type++)
         {
-            const uint8_t value = uph_midi_pedal_value_before(pattern, type, block->start_offset_beats, false);
+            const uint8_t value = uph_midi_pedal_value_before(pattern, type, block->start_offset, false);
             if (value > 0)
                 uph_pedal_frame_push(frame, (Uph_PedalChange){ .offset = offset, .value = value, .priority = 1, .type = type });
         }
@@ -863,7 +863,7 @@ static void uph_collect_pattern_block_pedals(
     for (uint64_t i = 0; i < pedal_count; i++)
     {
         const Uph_MidiPedalEvent *pedal = &pattern->pedals[i];
-        const double beat = block->start_beat + (pedal->beat - block->start_offset_beats);
+        const double beat = block->start_beat + (pedal->beat - block->start_offset);
         if (beat < block->start_beat || beat >= block_end_beat || beat < buffer_start_beat || beat >= buffer_end_beat || pedal->type >= UPH_MIDI_PEDAL_COUNT)
             continue;
 
@@ -1021,7 +1021,7 @@ static void uph_mark_block_held_notes(
             continue;
 
         Uph_MidiNote *note = &pattern->notes[n];
-        double note_start_beat = block->start_beat + (note->start_beat - block->start_offset_beats);
+        double note_start_beat = block->start_beat + (note->start_beat - block->start_offset);
         double note_end_beat = note_start_beat + note->length_beats;
 
         if (note_start_beat < block->start_beat)
@@ -1091,7 +1091,7 @@ static void uph_queue_automation_block_params(
         if (frame_beat < buffer_start_beat || frame_beat >= buffer_end_beat)
             continue;
 
-        double automation_beat = (frame_beat - block->start_beat) + block->start_offset_beats;
+        double automation_beat = (frame_beat - block->start_beat) + block->start_offset;
 
         float value;
         if (!uph_automation_value_at_beat(automation, automation_beat, &value))
@@ -1187,7 +1187,7 @@ static bool uph_automation_lane_value_at_beat(const Uph_Track *lane, double beat
         double block_end = block->start_beat + block->length_beats;
         if (beat >= block->start_beat && beat < block_end)
         {
-            double automation_beat = (beat - block->start_beat) + block->start_offset_beats;
+            double automation_beat = (beat - block->start_beat) + block->start_offset;
             return uph_automation_value_at_beat(&project->automations[block->resource_index], automation_beat, out_value);
         }
 
@@ -1201,7 +1201,7 @@ static bool uph_automation_lane_value_at_beat(const Uph_Track *lane, double beat
     if (!previous)
         return false;
 
-    double automation_beat = previous->length_beats + previous->start_offset_beats;
+    double automation_beat = previous->length_beats + previous->start_offset;
     return uph_automation_value_at_beat(&project->automations[previous->resource_index], automation_beat, out_value);
 }
 
@@ -1809,15 +1809,89 @@ double uph_sample_block_length_beats(const Uph_Sample *sample, const Uph_SampleD
     return uph_tempo_seconds_to_beat(uph_tempo_beat_to_seconds(start_beat) + source_seconds * time_scale) - start_beat;
 }
 
-double uph_sample_block_source_seconds(const Uph_Sample *sample, double block_start_beat, double start_offset_beats, double beat)
+double uph_sample_block_source_seconds(const Uph_Sample *sample, double block_start_beat, double start_offset, double beat)
 {
     const double time_scale = (sample->time_scale > 0.0f) ? (double)sample->time_scale : 1.0;
     if (sample->follow_tempo)
-        return (beat - block_start_beat + start_offset_beats) * 60.0 / (uph__sample_tempo_bpm(sample) * time_scale);
+        return (beat - block_start_beat + start_offset) * 60.0 / (uph__sample_tempo_bpm(sample) * time_scale);
 
-    const double block_start_seconds = uph_tempo_beat_to_seconds(block_start_beat);
-    const double offset_seconds = block_start_seconds - uph_tempo_beat_to_seconds(block_start_beat - start_offset_beats);
-    return (uph_tempo_beat_to_seconds(beat) - block_start_seconds + offset_seconds) / time_scale;
+    return (uph_tempo_beat_to_seconds(beat) - uph_tempo_beat_to_seconds(block_start_beat)) / time_scale + start_offset;
+}
+
+static const Uph_Sample *uph__block_seconds_offset_sample(const Uph_TimelineBlock *block)
+{
+    if (block->type != UPH_RESOURCE_SAMPLE || block->resource_index >= (Uph_ResourceIndex)naui_list_len(uph_state.project.samples))
+        return NULL;
+
+    const Uph_Sample *sample = &uph_state.project.samples[block->resource_index];
+    return sample->follow_tempo ? NULL : sample;
+}
+
+double uph_block_trimmed_offset(const Uph_TimelineBlock *block, double new_start_beat)
+{
+    const Uph_Sample *sample = uph__block_seconds_offset_sample(block);
+    if (!sample)
+        return block->start_offset + new_start_beat - block->start_beat;
+
+    const double time_scale = (sample->time_scale > 0.0f) ? (double)sample->time_scale : 1.0;
+    const double seconds = uph_tempo_beat_to_seconds(new_start_beat) - uph_tempo_beat_to_seconds(block->start_beat);
+    return block->start_offset + seconds / time_scale;
+}
+
+double uph_block_earliest_start(const Uph_TimelineBlock *block)
+{
+    const Uph_Sample *sample = uph__block_seconds_offset_sample(block);
+    if (!sample)
+        return block->start_beat - block->start_offset;
+
+    const double time_scale = (sample->time_scale > 0.0f) ? (double)sample->time_scale : 1.0;
+    return uph_tempo_seconds_to_beat(uph_tempo_beat_to_seconds(block->start_beat) - block->start_offset * time_scale);
+}
+
+static double uph__sample_offset_to_seconds(const Uph_Sample *sample, double offset)
+{
+    if (!sample->follow_tempo)
+        return offset;
+
+    const double time_scale = (sample->time_scale > 0.0f) ? (double)sample->time_scale : 1.0;
+    return offset * 60.0 / (uph__sample_tempo_bpm(sample) * time_scale);
+}
+
+static double uph__sample_offset_from_seconds(const Uph_Sample *sample, double seconds)
+{
+    if (!sample->follow_tempo)
+        return seconds;
+
+    const double time_scale = (sample->time_scale > 0.0f) ? (double)sample->time_scale : 1.0;
+    return seconds * uph__sample_tempo_bpm(sample) * time_scale / 60.0;
+}
+
+static void uph__sample_convert_track_offsets(Naui_List(Uph_Track) tracks, Uph_ResourceIndex index, const Uph_Sample *before, const Uph_Sample *after)
+{
+    for (uint32_t t = 0; t < (uint32_t)naui_list_len(tracks); t++)
+    {
+        Uph_Track *track = &tracks[t];
+        for (uint32_t b = 0; b < (uint32_t)naui_list_len(track->blocks); b++)
+        {
+            Uph_TimelineBlock *block = &track->blocks[b];
+            if (block->type == UPH_RESOURCE_SAMPLE && block->resource_index == index)
+                block->start_offset = uph__sample_offset_from_seconds(after, uph__sample_offset_to_seconds(before, block->start_offset));
+        }
+
+        uph__sample_convert_track_offsets(track->subtracks, index, before, after);
+    }
+}
+
+void uph_sample_convert_block_offsets(Uph_ResourceIndex index, const Uph_Sample *before)
+{
+    if (index >= (Uph_ResourceIndex)naui_list_len(uph_state.project.samples))
+        return;
+
+    const Uph_Sample *after = &uph_state.project.samples[index];
+    if (before->follow_tempo == after->follow_tempo)
+        return;
+
+    uph__sample_convert_track_offsets(uph_state.project.tracks, index, before, after);
 }
 
 static void uph_build_waveform_peaks(Uph_SampleData *sample_data)

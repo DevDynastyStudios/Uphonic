@@ -172,7 +172,10 @@ static bool uph__action_sample_edit_apply(const Uph_ActionSampleEdit* data, cons
 	if (data->resource_index >= (uint32_t)naui_list_len(uph_state.project.samples))
 		return false;
 
-	uph_action_sample_settings_apply(&uph_state.project.samples[data->resource_index], settings);
+	Uph_Sample *sample = &uph_state.project.samples[data->resource_index];
+	const Uph_Sample before = *sample;
+	uph_action_sample_settings_apply(sample, settings);
+	uph_sample_convert_block_offsets(data->resource_index, &before);
 
 	if (uph_state.shared.selected_resource.type == UPH_RESOURCE_SAMPLE && uph_state.shared.selected_resource.index == data->resource_index)
 		uph_action_refresh_block_defaults();

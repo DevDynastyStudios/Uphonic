@@ -60,7 +60,7 @@ static bool uph_tempo_block_value(const Uph_TimelineBlock *block, double beat, f
         return false;
 
     float value;
-    if (!uph_automation_value_at_beat(&uph_state.project.automations[block->resource_index], (beat - block->start_beat) + block->start_offset_beats, &value))
+    if (!uph_automation_value_at_beat(&uph_state.project.automations[block->resource_index], (beat - block->start_beat) + block->start_offset, &value))
         return false;
 
     *out_bpm = uph_automation_to_bpm(value);
@@ -117,7 +117,7 @@ static uint64_t uph_tempo_lane_hash(const Uph_Track *lane, float base)
     {
         const Uph_TimelineBlock *block = &lane->blocks[b];
         hash = uph_tempo_hash_bytes(hash, &block->start_beat, sizeof(block->start_beat));
-        hash = uph_tempo_hash_bytes(hash, &block->start_offset_beats, sizeof(block->start_offset_beats));
+        hash = uph_tempo_hash_bytes(hash, &block->start_offset, sizeof(block->start_offset));
         hash = uph_tempo_hash_bytes(hash, &block->length_beats, sizeof(block->length_beats));
         hash = uph_tempo_hash_bytes(hash, &block->resource_index, sizeof(block->resource_index));
 
