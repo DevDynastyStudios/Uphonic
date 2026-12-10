@@ -588,7 +588,7 @@ static void uph_render_sample_block(
     const float gain = uph_sample_gain(sample, data);
 
     const double block_start_seconds = uph_sample_block_beat_to_seconds(block->start_beat, fixed_bpm);
-    const double start_offset_frames = (block_start_seconds - uph_sample_block_beat_to_seconds(block->start_beat - block->start_offset_beats, fixed_bpm)) * sample_rate;
+    const double start_offset_frames = (block_start_seconds - uph_sample_block_beat_to_seconds(block->start_beat - block->start_offset_beats, fixed_bpm)) * sample_rate / time_scale;
     const double block_length_frames = (uph_sample_block_beat_to_seconds(block->start_beat + block->length_beats, fixed_bpm) - block_start_seconds) * sample_rate;
     const double first_out_pos       = (uph_sample_block_beat_to_seconds(buffer_start_beat, fixed_bpm) - block_start_seconds) * sample_rate;
 
@@ -1817,7 +1817,7 @@ double uph_sample_block_source_seconds(const Uph_Sample *sample, double block_st
 
     const double block_start_seconds = uph_tempo_beat_to_seconds(block_start_beat);
     const double offset_seconds = block_start_seconds - uph_tempo_beat_to_seconds(block_start_beat - start_offset_beats);
-    return (uph_tempo_beat_to_seconds(beat) - block_start_seconds) / time_scale + offset_seconds;
+    return (uph_tempo_beat_to_seconds(beat) - block_start_seconds + offset_seconds) / time_scale;
 }
 
 static void uph_build_waveform_peaks(Uph_SampleData *sample_data)
