@@ -167,6 +167,7 @@ static void uph__route_monitored_note_event(Uph_Track* track, uint8_t note, uint
 	}
 }
  
+// Live input lock for cmidi thread and the sing to note worker
 static volatile ma_spinlock uph__midi_input_lock;
  
 void uph_midi_dispatch_note(bool note_on, uint8_t note, uint8_t velocity, float time)
@@ -186,6 +187,29 @@ void uph_midi_dispatch_note(bool note_on, uint8_t note, uint8_t velocity, float 
 	for (uint32_t i = 0; i < (uint32_t)naui_list_len(uph_state.project.tracks); i++)
 	{
 		uph__route_monitored_note_event(&uph_state.project.tracks[i], note, velocity, note_on);
+	}
+ 
+	ma_spinlock_unlock(&uph__midi_input_lock);
+}
+ 
+void uph_midi_dispatch_retune(uint8_t from_note, uint8_t to_note, uint8_t velocity, float time)
+{
+	Uph_MidiEditorState *state = &uph__midi_editor_state;
+	ma_spinlock_lock(&uph__midi_input_lock);
+ 
+	uph_piano_set_external_key(&state->piano, from_note, false);
+	uph_piano_set_external_key(&state->piano, to_note, true);
+	uph_midi_recorder_retune_at(time, from_note, to_note, velocity);
+ 
+	const Uph_Track *voice = uph_midi_preview_voice();
+	uph_midi_preview_note_off(from_note);
+	if (voice && uph_midi_preview_voice_monitoring() && !uph_track_monitors_instrument(voice))
+		uph_midi_preview_note_on(to_note, velocity);
+ 
+	for (uint32_t i = 0; i < (uint32_t)naui_list_len(uph_state.project.tracks); i++)
+	{
+		uph__route_monitored_note_event(&uph_state.project.tracks[i], from_note, 0, false);
+		uph__route_monitored_note_event(&uph_state.project.tracks[i], to_note, velocity, true);
 	}
  
 	ma_spinlock_unlock(&uph__midi_input_lock);

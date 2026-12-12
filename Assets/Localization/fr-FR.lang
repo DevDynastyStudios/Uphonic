@@ -294,6 +294,8 @@
 "settings.midi.record_quantize": "Quantifier pendant l’enregistrement",
 "settings.midi.recording": "Enregistrement",
 "settings.midi.sing": "Chant vers notes",
+"settings.midi.sing_mode": "Détection",
+"settings.midi.sing_max_notes": "Notes simultanées max.",
 "settings.midi.sing_chord_type": "Type d’accord",
 "settings.midi.sing_chord_voicing": "La note chantée est",
 "settings.midi.sing_chords": "Mode accords",
@@ -403,6 +405,8 @@
 "song_timeline.track.title": "Piste sans nom",
 
 "uphonic.title": "Uphonic",
+"voice.mode.single": "Voix seule",
+"voice.mode.poly": "Polyphonique",
 "voice.chord.off": "Désactivé",
 "voice.chord.power": "Quinte",
 "voice.chord.seventh": "7e",

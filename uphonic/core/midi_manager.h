@@ -9,3 +9,10 @@ void uph_midi_dispatch_note(
 	uint8_t velocity,
 	float time
 );
+
+void uph_midi_dispatch_retune(
+	uint8_t from_note,
+	uint8_t to_note,
+	uint8_t velocity,
+	float time
+);

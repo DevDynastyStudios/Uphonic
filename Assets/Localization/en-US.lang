@@ -363,6 +363,8 @@
 	"settings.midi.record_quantize": "Quantize While Recording",
 	"settings.midi.recording": "Recording",
 	"settings.midi.sing": "Sing to Note",
+	"settings.midi.sing_mode": "Detect",
+	"settings.midi.sing_max_notes": "Most Notes at Once",
 	"settings.midi.sing_chord_type": "Chord Type",
 	"settings.midi.sing_chord_voicing": "Sung Note Is",
 	"settings.midi.sing_chords": "Chord Mode",
@@ -510,6 +512,8 @@
 	"timer.seconds": "SEC",
 
 	"uphonic.title": "Uphonic",
+	"voice.mode.single": "Single voice",
+	"voice.mode.poly": "Polyphonic",
 	"voice.chord.off": "Off",
 	"voice.chord.power": "Power",
 	"voice.chord.seventh": "7th",

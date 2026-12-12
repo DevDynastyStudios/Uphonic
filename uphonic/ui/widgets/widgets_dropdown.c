@@ -95,6 +95,20 @@ bool uph_ui_dropdown(const char *const *items, const uint32_t item_count, uint32
     return result;
 }
 
+float uph_ui_dropdown_fit_width(const char *const *items, const uint32_t item_count)
+{
+    const int32_t font_size = NAUI_DPI(UPH_UI_FONT_SIZE);
+    float text_width = 0.0f;
+    for (uint32_t i = 0; i < item_count; i++)
+    {
+        const char *text = NAUI_TR(items[i]);
+        text_width = NAUI_MAX(text_width, naui_measure_text(text, (uint32_t)strlen(text), font_size).x);
+    }
+
+    const float border = (float)uph__ui_frame_border().width;
+    return ceilf(text_width + NAUI_DPI(UPH_UI_FRAME_PADDING.x) * 2.0f + NAUI_DPI(6) + (float)font_size + border * 2.0f);
+}
+
 bool uph_ui_snap_dropdown(Uph_SnapResolution *snap, const Leaf_ID id)
 {
     static const char *const labels[] = { "grid.snap.line", "grid.snap.beat", "1/2", "1/3", "1/4", "1/6", "1/8", "1/16" };

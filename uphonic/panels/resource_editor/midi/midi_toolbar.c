@@ -60,14 +60,28 @@ static void uph__midi_toolbar_render_voice(void)
 	}
 }
 
+static void uph__midi_toolbar_label(const char *text, float width)
+{
+	leaf({
+		.size = { .width = width > 0.0f ? LEAF_SIZE_FIXED(NAUI_DPI(width)) : LEAF_SIZE_FIT, .height = LEAF_SIZE_FULL },
+		.child_alignment = { .x = LEAF_ALIGN_X_LEFT, .y = LEAF_ALIGN_Y_CENTER }
+	})
+	{
+		leaf_text(text, {
+			.color = uph_state.colors.ui_text,
+			.font_size = LEAF_SIZE_FIXED(NAUI_DPI(UPH_TOOLBOX_FONT_SIZE))
+		});
+	}
+}
+
 static void uph__midi_toolbar_render_sing(const Uph_MidiEditorState *editor)
 {
 	Uph_MIDISettings *midi = &uph_state.settings.midi;
 	const bool enabled = uph_voice_input_enabled();
+	const bool poly = midi->voice_mode == UPH_VOICE_MODE_POLY;
 
 	if (editor->scale_index < (uint32_t)naui_list_len(uph_state.scales))
 		uph_voice_input_set_scale(uph_state.scales[editor->scale_index].mask, editor->scale_root);
-
 	if (enabled)
 		uph_voice_input_apply_settings();
 
@@ -86,13 +100,36 @@ static void uph__midi_toolbar_render_sing(const Uph_MidiEditorState *editor)
 			enabled
 		)) uph_voice_input_set_enabled(!enabled);
 
+		const char *mode_names[] = { NAUI_TR("voice.mode.single"), NAUI_TR("voice.mode.poly") };
+		uint32_t mode_selected = poly ? 1 : 0;
+		leaf({
+			.size = { .width = LEAF_SIZE_FIXED(uph_ui_dropdown_fit_width(mode_names, 2)), .height = LEAF_SIZE_FULL },
+			.child_alignment = { .x = LEAF_ALIGN_Y_CENTER, .y = LEAF_ALIGN_Y_CENTER }
+		})
+		{
+			if (uph_ui_dropdown(mode_names, 2, &mode_selected, leaf_id("uph_midi_editor_sing_mode")))
+				midi->voice_mode = (uint8_t)(mode_selected ? UPH_VOICE_MODE_POLY : UPH_VOICE_MODE_SINGLE);
+		}
+
 		if (enabled)
 		{
-			static char label[32];
+			static char label[64];
 			const Uph_VoiceReadout readout = uph_voice_input_readout();
 			if (!readout.receiving)
 			{
 				snprintf(label, sizeof(label), "%s", NAUI_TR("midi.toolbox.sing.no_input"));
+			}
+			else if (readout.poly)
+			{
+				int used = 0;
+				label[0] = '\0';
+				for (uint32_t i = 0; i < readout.key_count && used < (int)sizeof(label) - 6; i++)
+				{
+					const uint8_t key = readout.keys[i];
+					used += snprintf(label + used, sizeof(label) - (size_t)used, "%s%s%d", i ? " " : "",
+						uph_note_pitch_class_name((uint8_t)(key % UPH_NOTES_PER_OCTAVE)), key / UPH_NOTES_PER_OCTAVE - 1);
+				}
+				if (readout.key_count == 0) snprintf(label, sizeof(label), "--");
 			}
 			else if (readout.voiced)
 			{
@@ -104,44 +141,34 @@ static void uph__midi_toolbar_render_sing(const Uph_MidiEditorState *editor)
 			{
 				snprintf(label, sizeof(label), "--");
 			}
-
-			leaf({
-				.size = { .width = LEAF_SIZE_FIXED(NAUI_DPI(readout.receiving ? 58 : 70)), .height = LEAF_SIZE_FULL },
-				.child_alignment = { .x = LEAF_ALIGN_X_LEFT, .y = LEAF_ALIGN_Y_CENTER }
-			})
-			{
-				leaf_text(label, {
-					.color = uph_state.colors.ui_text,
-					.font_size = LEAF_SIZE_FIXED(NAUI_DPI(UPH_TOOLBOX_FONT_SIZE))
-				});
-			}
+			uph__midi_toolbar_label(label, !readout.receiving ? 70.0f : (readout.poly ? 120.0f : 58.0f));
 		}
 
-		leaf_text(NAUI_TR("midi.toolbox.chords"), {
-			.color = uph_state.colors.ui_text,
-			.font_size = LEAF_SIZE_FIXED(NAUI_DPI(UPH_TOOLBOX_FONT_SIZE))
-		});
-
-		const char *chord_names[] = {
-			NAUI_TR("voice.chord.off"),
-			NAUI_TR("voice.chord.triad"),
-			NAUI_TR("voice.chord.seventh"),
-			NAUI_TR("voice.chord.sus2"),
-			NAUI_TR("voice.chord.sus4"),
-			NAUI_TR("voice.chord.power")
-		};
-		uint32_t chord_selected = midi->voice_chord_enabled ? (uint32_t)midi->voice_chord_type + 1 : 0;
-
-		leaf({
-			.size = { .width = LEAF_SIZE_FIXED(NAUI_DPI(76)), .height = LEAF_SIZE_FULL },
-			.child_alignment = { .x = LEAF_ALIGN_Y_CENTER, .y = LEAF_ALIGN_Y_CENTER }
-		})
+		if (!poly)
 		{
-			if (uph_ui_dropdown(chord_names, (uint32_t)(sizeof(chord_names) / sizeof(chord_names[0])), &chord_selected, leaf_id("uph_midi_editor_chords")))
+			uph__midi_toolbar_label(NAUI_TR("midi.toolbox.chords"), 0.0f);
+
+			const char *chord_names[] = {
+				NAUI_TR("voice.chord.off"),
+				NAUI_TR("voice.chord.triad"),
+				NAUI_TR("voice.chord.seventh"),
+				NAUI_TR("voice.chord.sus2"),
+				NAUI_TR("voice.chord.sus4"),
+				NAUI_TR("voice.chord.power")
+			};
+			uint32_t chord_selected = midi->voice_chord_enabled ? (uint32_t)midi->voice_chord_type + 1 : 0;
+
+			leaf({
+				.size = { .width = LEAF_SIZE_FIXED(uph_ui_dropdown_fit_width(chord_names, (uint32_t)(sizeof(chord_names) / sizeof(chord_names[0])))), .height = LEAF_SIZE_FULL },
+				.child_alignment = { .x = LEAF_ALIGN_Y_CENTER, .y = LEAF_ALIGN_Y_CENTER }
+			})
 			{
-				midi->voice_chord_enabled = chord_selected > 0;
-				if (chord_selected > 0)
-					midi->voice_chord_type = (uint8_t)(chord_selected - 1);
+				if (uph_ui_dropdown(chord_names, (uint32_t)(sizeof(chord_names) / sizeof(chord_names[0])), &chord_selected, leaf_id("uph_midi_editor_chords")))
+				{
+					midi->voice_chord_enabled = chord_selected > 0;
+					if (chord_selected > 0)
+						midi->voice_chord_type = (uint8_t)(chord_selected - 1);
+				}
 			}
 		}
 	}

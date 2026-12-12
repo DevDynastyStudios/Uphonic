@@ -11,6 +11,8 @@ typedef struct
 	uint8_t velocity;
 	bool note_on;
 	bool pedal;
+	bool retune;
+	uint8_t from_key;
 }
 Uph_MidiRecordEvent;
 
@@ -106,6 +108,49 @@ void uph_midi_recorder_input_at(float time, bool note_on, uint8_t key, uint8_t v
 void uph_midi_recorder_input(bool note_on, uint8_t key, uint8_t velocity)
 {
 	uph_midi_recorder_input_at(naui_time(), note_on, key, velocity);
+}
+
+void uph_midi_recorder_retune_at(float time, uint8_t from_key, uint8_t to_key, uint8_t velocity)
+{
+	Uph_MidiRecorderState *state = &uph__midi_recorder_state;
+	if (from_key > 127 || to_key > 127)
+		return;
+
+	atomic_store_explicit(&state->live_held_keys[from_key], false, memory_order_relaxed);
+	atomic_store_explicit(&state->live_held_keys[to_key], true, memory_order_relaxed);
+
+	if (!uph_midi_record_accepts_input())
+		return;
+
+	uph_midi_record_ring_push((Uph_MidiRecordEvent){
+		.time = time,
+		.key = to_key,
+		.velocity = velocity,
+		.note_on = true,
+		.retune = true,
+		.from_key = from_key
+	});
+}
+
+static void uph_midi_record_retune(uint32_t pattern_index, uint8_t from_key, uint8_t to_key)
+{
+	Uph_MidiRecorderState *state = &uph__midi_recorder_state;
+	Uph_Project *project = &uph_state.project;
+	if (pattern_index >= naui_list_len(project->midi_patterns))
+		return;
+
+	Uph_MidiPattern *pattern = &project->midi_patterns[pattern_index];
+	for (uint32_t i = 0; i < state->open_note_count; i++)
+	{
+		Uph_MidiRecordOpenNote *open = &state->open_notes[i];
+		if (open->pattern_index != pattern_index || open->key != from_key)
+			continue;
+
+		if (open->note_index < naui_list_len(pattern->notes))
+			pattern->notes[open->note_index].key_number = to_key;
+		open->key = to_key;
+		return;
+	}
 }
 
 void uph_midi_recorder_pedal_input(uint8_t cc, uint8_t value)
@@ -267,7 +312,6 @@ static void uph_midi_record_pedal(Uph_MidiPattern *pattern, double local_beat, U
 
 		if (previous->value == value)
 			return;
-
 		break;
 	}
 
@@ -407,7 +451,9 @@ static void uph_midi_record_tracks(
 			if (beat < block->start_beat)
 				beat = block->start_beat;
 
-			if (event->pedal)
+			if (event->retune)
+				uph_midi_record_retune(pattern_index, event->from_key, event->key);
+			else if (event->pedal)
 				uph_midi_record_pedal(pattern, beat - block->start_beat, (Uph_MidiPedalType)event->key, event->velocity);
 			else if (event->note_on)
 				uph_midi_record_note_on(pattern, pattern_index, block, beat, event->key, event->velocity);
@@ -554,7 +600,6 @@ void uph_midi_recorder_process_pattern(uint32_t frame_count, uint32_t sample_rat
 	{
 		if (!uph_state.shared.song_timeline_playing)
 			uph_midi_record_ring_drain(NULL, UPH_MIDI_RECORD_RING_CAPACITY);
-			
 		return;
 	}
 
@@ -579,7 +624,9 @@ void uph_midi_recorder_process_pattern(uint32_t frame_count, uint32_t sample_rat
 		const double local_beat = uph_midi_record_pattern_local_beat(&range, beats_ago);
 		const double clock_beat = clock - beats_ago;
 
-		if (event->pedal)
+		if (event->retune)
+			uph_midi_record_retune(state->pattern_take.pattern_index, event->from_key, event->key);
+		else if (event->pedal)
 			uph_midi_record_pedal(pattern, local_beat, (Uph_MidiPedalType)event->key, event->velocity);
 		else if (event->note_on)
 			uph_midi_record_pattern_note_on(pattern, local_beat, clock_beat, event->key, event->velocity);

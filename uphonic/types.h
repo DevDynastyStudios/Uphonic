@@ -83,6 +83,8 @@ typedef struct Uph_MIDISettings
 	float voice_gate_db;
 	int32_t voice_latency_ms;
 	uint8_t voice_chord_type;
+	uint8_t voice_mode;
+	uint8_t voice_max_notes;
 	bool voice_scale_snap;
 	bool voice_split_repeats;
 	bool voice_chord_enabled;

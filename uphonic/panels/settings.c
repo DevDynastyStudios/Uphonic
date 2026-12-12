@@ -195,6 +195,8 @@ void uph_settings_set_defaults(void)
 	settings->midi.voice_gate_db = -42.0f;
 	settings->midi.voice_latency_ms = 0;
 	settings->midi.voice_chord_type = UPH_VOICE_CHORD_TYPE_TRIAD;
+	settings->midi.voice_mode = UPH_VOICE_MODE_SINGLE;
+	settings->midi.voice_max_notes = 6;
 	settings->midi.voice_scale_snap = true;
 	settings->midi.voice_split_repeats = true;
 	settings->midi.voice_chord_enabled = false;
@@ -266,6 +268,9 @@ void uph_settings_sanitize(void)
 	settings->midi.voice_latency_ms = NAUI_CLAMP(settings->midi.voice_latency_ms, 0, UPH_SETTINGS_VOICE_LATENCY_MAX);
 	if (settings->midi.voice_chord_type >= UPH_VOICE_CHORD_TYPE_COUNT)
 		settings->midi.voice_chord_type = UPH_VOICE_CHORD_TYPE_TRIAD;
+	if (settings->midi.voice_mode >= UPH_VOICE_MODE_COUNT)
+		settings->midi.voice_mode = UPH_VOICE_MODE_SINGLE;
+	settings->midi.voice_max_notes = (uint8_t)NAUI_CLAMP((int32_t)settings->midi.voice_max_notes, 2, UPH_POLY_MAX_VOICES);
 }
 
 bool uph_settings_load(void)
@@ -1412,6 +1417,26 @@ static void uph_settings_page_midi(Uph_SettingsState *data)
 	// uph_settings_checkbox_row(NAUI_TR("settings.midi.filter_channel"), &midi->filter_by_channel, leaf_id("uph_settings_filter_channel"));
 
 	uph_settings_section(NAUI_TR("settings.midi.sing"), false, NULL, UPH_SETTINGS_NO_ID);
+
+	{
+		const uint32_t mode_values[] = { UPH_VOICE_MODE_SINGLE, UPH_VOICE_MODE_POLY };
+		const char *const mode_labels[] = { NAUI_TR("voice.mode.single"), NAUI_TR("voice.mode.poly") };
+		uint32_t mode = midi->voice_mode;
+		UPH_SETTINGS_ROW(NAUI_TR("settings.midi.sing_mode"), UPH_SETTINGS_NO_ID)
+		{
+			if (uph_settings_value_dropdown(&mode, mode_values, mode_labels, UPH_SETTINGS_COUNT(mode_values), leaf_id("uph_settings_voice_mode")))
+				midi->voice_mode = (uint8_t)mode;
+		}
+
+		const uint32_t max_values[] = { 2, 3, 4, 5, 6, 7, 8 };
+		const char *const max_labels[] = { "2", "3", "4", "5", "6", "7", "8" };
+		uint32_t max_notes = midi->voice_max_notes;
+		UPH_SETTINGS_ROW(NAUI_TR("settings.midi.sing_max_notes"), UPH_SETTINGS_NO_ID)
+		{
+			if (uph_settings_value_dropdown(&max_notes, max_values, max_labels, UPH_SETTINGS_COUNT(max_values), leaf_id("uph_settings_voice_max_notes")))
+				midi->voice_max_notes = (uint8_t)max_notes;
+		}
+	}
 
 	UPH_SETTINGS_ROW(NAUI_TR("settings.midi.sing_threshold"), UPH_SETTINGS_NO_ID)
 	{

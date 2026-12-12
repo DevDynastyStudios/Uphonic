@@ -366,6 +366,8 @@
 	"settings.midi.record_quantize": "録音中にクオンタイズ",
 	"settings.midi.recording": "録音",
 	"settings.midi.sing": "歌声ノート入力",
+	"settings.midi.sing_mode": "検出",
+	"settings.midi.sing_max_notes": "最大同時発音数",
 	"settings.midi.sing_chord_type": "コードタイプ",
 	"settings.midi.sing_chord_voicing": "歌った音は",
 	"settings.midi.sing_chords": "コードモード",
@@ -513,6 +515,8 @@
 	"timer.seconds": "秒",
 
 	"uphonic.title": "Uphonic",
+	"voice.mode.single": "単音",
+	"voice.mode.poly": "ポリフォニック",
 	"voice.chord.off": "オフ",
 	"voice.chord.power": "パワーコード",
 	"voice.chord.seventh": "セブンス",

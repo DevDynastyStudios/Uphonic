@@ -749,6 +749,8 @@ static void uph_io_save_editor_settings_midi(Naui_Json* json, Naui_JsonValue* ob
 	naui_json_set_bool(json, object, "voice_split_repeats", midi->voice_split_repeats);
 	naui_json_set_bool(json, object, "voice_chord_enabled", midi->voice_chord_enabled);
 	naui_json_set_bool(json, object, "voice_chord_top", midi->voice_chord_top);
+	naui_json_set_int(json, object, "voice_mode", midi->voice_mode);
+	naui_json_set_int(json, object, "voice_max_notes", midi->voice_max_notes);
 }
 
 static void uph_io_save_editor_settings_plugin(Naui_Json* json, Naui_JsonValue* object, const Uph_PluginSettings* plugin)
@@ -1681,6 +1683,8 @@ static void uph_io_load_editor_settings_midi(Uph_MIDISettings* midi, const Naui_
 	uph_io_read_bool(object, "voice_split_repeats", &midi->voice_split_repeats);
 	uph_io_read_bool(object, "voice_chord_enabled", &midi->voice_chord_enabled);
 	uph_io_read_bool(object, "voice_chord_top", &midi->voice_chord_top);
+	uph_io_read_uint8(object, "voice_mode", &midi->voice_mode);
+	uph_io_read_uint8(object, "voice_max_notes", &midi->voice_max_notes);
 }
 
 static void uph_io_load_editor_settings_plugin(Uph_PluginSettings* plugin, const Naui_JsonValue* object)
