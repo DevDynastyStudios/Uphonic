@@ -28,5 +28,9 @@ void gui_draw_rect(const GuiPen* pen, int x, int y, int width, int height, uint3
 void gui_draw_hline(const GuiPen* pen, int x, int y, int length, uint32_t color);
 void gui_draw_vline(const GuiPen* pen, int x, int y, int length, uint32_t color);
 void gui_draw_text(const GuiPen* pen, int x, int y, const char* text, uint32_t color, int scale);
+// Every-other-pixel run (checkerboard row). first_lit selects whether the pixel at x is drawn.
+void gui_draw_checker_hline(const GuiPen* pen, int x, int y, int length, bool first_lit, uint32_t color);
+// One vertical span [lows[i], highs[i]] per column, merging neighbors with identical spans into one rect.
+void gui_draw_column_spans(const GuiPen* pen, int x, const int* lows, const int* highs, int count, uint32_t color);
 void gui_draw_text_centered(const GuiPen* pen, int center_x, int y, const char* text, uint32_t color, int scale);
 int gui_draw_text_width(const char* text, int scale);
