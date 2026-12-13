@@ -136,13 +136,16 @@ bool uph_project_add_pattern_file(Uph_Project *project, const Naui_Path file_pat
 		uph_midi_pattern_free_events(&pattern);
 		uph_state.shared.selected_resource.index = (uint32_t)duplicate;
 		uph_state.shared.selected_resource.type = UPH_RESOURCE_PATTERN;
+		uph_action_refresh_block_defaults();
 		return true;
 	}
 
 	naui_string_copy_view(&pattern.name, naui_file_stem(&file_path));
+	pattern.name = uph_resources_unique_name(UPH_RESOURCE_PATTERN, pattern.name);
 	naui_list_push(project->midi_patterns, pattern);
 	uph_state.shared.selected_resource.index = naui_list_len(project->midi_patterns) - 1;
 	uph_state.shared.selected_resource.type = UPH_RESOURCE_PATTERN;
+	uph_action_refresh_block_defaults();
 	naui_log(NAUI_LOG_INFO, "Added MIDI Pattern (%s)", file_path.data);
 	return true;
 }
@@ -180,6 +183,7 @@ void uph_project_adopt_pattern_files(Uph_Project *project, const Naui_Path proje
 		}
 
 		naui_string_copy_view(&pattern.name, naui_file_stem(&file));
+		pattern.name = uph_resources_unique_name(UPH_RESOURCE_PATTERN, pattern.name);
 		naui_list_push(project->midi_patterns, pattern);
 		naui_log(NAUI_LOG_INFO, "Added MIDI pattern found in the project folder: %s", file.data);
 

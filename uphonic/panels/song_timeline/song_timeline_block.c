@@ -669,7 +669,7 @@ void uph_song_timeline_begin_block_drag(Uph_Track *track, uint32_t block_index, 
 	else if (!block->selected)
 	{
 		uph_block_select_all(false);
-		block->selected = drag->select_tool;
+		block->selected = true;
 	}
 
 	if (block->selected)
@@ -800,7 +800,7 @@ void uph_song_timeline_finish_block_drag(void)
 		{
 			uph_block_select_all(false);
 			Uph_Track *source = uph_action_track_resolve(drag->source_track);
-			if (drag->select_tool && source && drag->source_index < (uint32_t)naui_list_len(source->blocks))
+			if (source && drag->source_index < (uint32_t)naui_list_len(source->blocks))
 				source->blocks[drag->source_index].selected = true;
 		}
 	}

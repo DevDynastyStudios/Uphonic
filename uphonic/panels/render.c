@@ -213,6 +213,7 @@ static void uph__render_path_picked(const Naui_DialogResult *result, void *user_
 	if (is_cancelled || result->count == 0)
 		return;
 
+	uph_project_remember_export_name(&uph_state.project, result->paths[0]);
 	const Uph_RenderSettings settings = uph__render_settings();
 	if (!uph_audio_engine_render_begin(result->paths[0].data, &settings))
 	{
@@ -267,8 +268,7 @@ static void uph__render_start(void)
 	if (!naui_dialog_save_file(UPH_RENDER_FILE_DIALOG_KEY, NAUI_EXTENSIONS(".wav"), uph__render_path_picked, NULL))
 		return;
 
-	Naui_String name = uph_state.project.title;
-	naui_string_append_cstr(&name, ".wav");
+	const Naui_String name = uph_project_export_suggestion(&uph_state.project, ".wav");
 	naui_dialog_title_set(UPH_RENDER_FILE_DIALOG_KEY, NAUI_TR("render.title"));
 	naui_dialog_name_set(UPH_RENDER_FILE_DIALOG_KEY, name.data);
 }

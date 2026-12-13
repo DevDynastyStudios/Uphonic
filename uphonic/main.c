@@ -372,6 +372,7 @@ void naui_app_update(void)
 	uph_tempo_map_update();
 	uph_audio_engine_update();
 	uph_project_update_pending_samples();
+	uph_midi_recorder_update();
 	uph_sample_to_midi_update();
 
 	uph__update_panel_titles();
@@ -397,6 +398,7 @@ void naui_app_update(void)
 	const bool voice_monitoring = uph_midi_preview_voice_monitoring();
 	atomic_store_explicit(&uph__midi_instrument_monitoring, voice_monitoring || tracks_monitoring, memory_order_relaxed);
 	uph_autosave_update();
+	uph_layouts_update();
 }
  
 void naui_app_event(const Naui_AppEventData *data)

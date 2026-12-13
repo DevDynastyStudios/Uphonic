@@ -8,6 +8,8 @@ void uph_resources_clear_tracks_recursive(
 
 int32_t uph_resources_random_track_color_index(void);
 
+Naui_String uph_resources_unique_track_name(void);
+
 void uph_resources_add_track(
 	Naui_String name,
 	int32_t color_index
@@ -102,6 +104,11 @@ void uph_resources_copy_sample(
 );
 
 void uph_resources_add_pattern(void);
+
+Naui_String uph_resources_unique_name(
+	Uph_ResourceType type,
+	Naui_String name
+);
 
 void uph_resources_copy_pattern(
 	Uph_ResourceIndex pattern_index

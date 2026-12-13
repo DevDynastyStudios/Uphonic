@@ -94,6 +94,9 @@ static void uph__song_timeline_follow_playhead(void)
 		return;
 
 	const float playhead_x = (float)(uph_state.shared.song_timeline_playhead_position * state->zoom.x);
+	if (state->follow.anchored && fabsf(state->scroll.x - state->follow.applied_scroll_x) > 0.5f)
+		state->follow.anchored = false;
+
 	if (!state->follow.anchored)
 	{
 		state->follow.anchor_x = NAUI_CLAMP(playhead_x - state->scroll.x, 0.0f, view_width);
@@ -101,6 +104,7 @@ static void uph__song_timeline_follow_playhead(void)
 	}
 
 	state->scroll.x = fmaxf(0.0f, playhead_x - state->follow.anchor_x);
+	state->follow.applied_scroll_x = state->scroll.x;
 }
 
 static void uph_song_timeline_on_update(void)

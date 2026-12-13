@@ -13,9 +13,6 @@
 #define UPH_MIDI_EDITOR_INITIAL_TOP_KEY 70
 #define UPH_MIDI_EDITOR_PEDAL_DEFAULT_VALUE 127
 
-#define UPH_MIDI_EDITOR_TAB_BAR_HEIGHT 26
-#define UPH_MIDI_EDITOR_TAB_PADDING_X 10
-#define UPH_MIDI_EDITOR_TAB_ICON_SIZE 9
 #define UPH_MIDI_EDITOR_RESIZE_GRAB_HEIGHT 4
 #define UPH_MIDI_EDITOR_CARD_GAP 6
 #define UPH_MIDI_EDITOR_CARD_ROUNDING 6
@@ -537,46 +534,6 @@ static void uph__midi_editor_velocity_draw(Leaf_BoundingBox box, void *user_data
 
 #pragma endregion
 
-static bool uph__midi_editor_tab(const char *label, const Leaf_ID id, bool active)
-{
-	const bool hovered = uph_ui_widget_hovered(id);
-	if (hovered)
-		naui_set_cursor(NAUI_CURSOR_HAND);
-
-	Leaf_Color bg_color = { 0 };
-	if (active)
-		bg_color = uph_state.colors.ui_frame_pressed_bg;
-	else if (hovered)
-		bg_color = uph_state.colors.ui_frame_hovered_bg;
-
-	const Leaf_Color text_color = active || hovered ? uph_state.colors.ui_text : uph_state.colors.ui_text_disabled;
-
-	leaf({
-		.id = id,
-		.size = { .width = LEAF_SIZE_FIT, .height = LEAF_SIZE_FULL },
-		.padding = LEAF_PADDING_AXES(NAUI_DPI(UPH_MIDI_EDITOR_TAB_PADDING_X), 0),
-		.color = bg_color,
-		.child_alignment = { .x = LEAF_ALIGN_X_CENTER, .y = LEAF_ALIGN_Y_CENTER },
-		.rounding = LEAF_ROUNDING_FIXED(NAUI_DPI(UPH_UI_FRAME_ROUNDING), NAUI_CORNER_TL | NAUI_CORNER_TR),
-		.child_gap = NAUI_DPI(6),
-		.direction = LEAF_DIRECTION_HORIZONTAL
-	})
-	{
-		const int32_t icon_size = NAUI_DPI(UPH_MIDI_EDITOR_TAB_ICON_SIZE);
-		leaf({
-			.image = (void*)(active ? uph_state.icons.arrow_down : uph_state.icons.arrow_right),
-			.size = { .width = LEAF_SIZE_FIXED(icon_size), .height = LEAF_SIZE_FIXED(icon_size) },
-			.color = text_color
-		});
-		leaf_text(label, {
-			.color = text_color,
-			.font_size = LEAF_SIZE_FIXED(NAUI_DPI(UPH_UI_FONT_SIZE))
-		});
-	}
-
-	return hovered && naui_mouse_pressed(NAUI_MOUSE_LEFT);
-}
-
 static float uph__midi_editor_lane_reveal_eased(Uph_VelocityLane *lane)
 {
 	const float target = lane->visible ? 1.0f : 0.0f;
@@ -633,41 +590,6 @@ static void uph__midi_editor_render_bottom_lane(const Uph_MidiEditorState *edito
 	}
 }
 
-static void uph__midi_editor_render_tab_bar(Uph_MidiEditorState *editor)
-{
-	Uph_VelocityLane *lane = &editor->velocity_lane;
-	const Leaf_ID tab_id = leaf_id("uph_midi_editor_velocity_tab");
-	const Leaf_ID pedal_tab_id = leaf_id("uph_midi_editor_pedal_tab");
-
-	leaf({
-		.size = { .width = LEAF_SIZE_FULL, .height = LEAF_SIZE_FIXED(NAUI_DPI(UPH_MIDI_EDITOR_TAB_BAR_HEIGHT)) },
-		.padding = { .left = NAUI_DPI(6), .top = NAUI_DPI(4) },
-		.border = {
-			.width = 1,
-			.sides = lane->reveal > 0.0f ? LEAF_SIDE_BOTTOM : LEAF_SIDE_NONE,
-			.color = uph_state.colors.midi_editor_toolbox_border
-		},
-		.color = uph_state.colors.midi_editor_toolbox_bg,
-		.child_alignment = { .x = LEAF_ALIGN_X_LEFT, .y = LEAF_ALIGN_Y_BOTTOM },
-		.direction = LEAF_DIRECTION_HORIZONTAL
-	})
-	{
-		static const char *const labels[] = { "midi.event.velocity", "midi.event.pedal" };
-		const Leaf_ID ids[] = { tab_id, pedal_tab_id };
-		for (Uph_MidiLaneTab tab = UPH_MIDI_LANE_TAB_VELOCITY; tab <= UPH_MIDI_LANE_TAB_PEDAL; tab++)
-		{
-			const bool active = lane->visible && editor->lane_tab == tab;
-			if (!uph__midi_editor_tab(NAUI_TR(labels[tab]), ids[tab], active))
-				continue;
-
-			uph_midi_velocity_cancel_drag(lane);
-			uph_midi_pedal_cancel_drag(&editor->pedal_lane);
-			lane->visible = !active;
-			editor->lane_tab = tab;
-		}
-	}
-}
-
 static void uph__midi_editor_render_bottom_card(Uph_MidiEditorState *editor, Leaf_ID card_id, Leaf_ID lane_id, float reveal)
 {
 	Uph_VelocityLane *lane = &editor->velocity_lane;
@@ -688,6 +610,9 @@ static void uph__midi_editor_render_bottom_card(Uph_MidiEditorState *editor, Lea
 		lane->resizing = false;
 	}
 
+	if (reveal <= 0.0f)
+		return;
+
 	const bool handle_active = lane->splitter_hovered || lane->resizing;
 
 	leaf({
@@ -705,12 +630,26 @@ static void uph__midi_editor_render_bottom_card(Uph_MidiEditorState *editor, Lea
 		.clip_children = true
 	})
 	{
-		uph__midi_editor_render_tab_bar(editor);
 		uph__midi_editor_render_bottom_lane(editor, lane_id, reveal);
 	}
 }
 
-static void uph__midi_editor_render_top_ruler(const Uph_MidiEditorState *editor)
+static void uph__midi_editor_render_lane_dropdown(Uph_MidiEditorState *editor)
+{
+	static const char *const labels[] = { "midi.event.none", "midi.event.velocity", "midi.event.pedal" };
+	Uph_VelocityLane *lane = &editor->velocity_lane;
+	uint32_t selected = lane->visible ? 1 + (uint32_t)editor->lane_tab : 0;
+	if (!uph_ui_dropdown(labels, (uint32_t)(sizeof(labels) / sizeof(labels[0])), &selected, leaf_id("uph_midi_editor_lane_dropdown")))
+		return;
+
+	uph_midi_velocity_cancel_drag(lane);
+	uph_midi_pedal_cancel_drag(&editor->pedal_lane);
+	lane->visible = selected > 0;
+	if (selected > 0)
+		editor->lane_tab = (Uph_MidiLaneTab)(selected - 1);
+}
+
+static void uph__midi_editor_render_top_ruler(Uph_MidiEditorState *editor)
 {
 	leaf({
 		.size = { .width = LEAF_SIZE_FULL, .height = LEAF_SIZE_FIXED(NAUI_DPI(UPH_MIDI_EDITOR_TOP_RULER_HEIGHT)) },
@@ -722,8 +661,13 @@ static void uph__midi_editor_render_top_ruler(const Uph_MidiEditorState *editor)
 	{
 		leaf({
 			.size = { .width = LEAF_SIZE_FIXED(uph_piano_width(&editor->piano)), .height = LEAF_SIZE_FULL },
+			.padding = LEAF_PADDING_AXES(NAUI_DPI(2), 0),
+			.child_alignment = { .x = LEAF_ALIGN_X_CENTER, .y = LEAF_ALIGN_Y_CENTER },
 			.color = uph_state.colors.midi_editor_toolbox_bg
-		});
+		})
+		{
+			uph__midi_editor_render_lane_dropdown(editor);
+		}
 		leaf({
 			.custom_draw = (Leaf_CustomDrawFn)uph__midi_editor_ruler_draw,
 			.size = { .width = LEAF_SIZE_GROW, .height = LEAF_SIZE_FULL },

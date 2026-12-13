@@ -436,7 +436,9 @@ static void uph_song_timeline_update_track_action_input(Leaf_BoundingBox bbox, U
 		state->drag.track = track;
 		state->drag.mode = UPH_BLOCK_INTERACTION_MOVE;
 		state->drag.initial_drag_beat_offset = 0.0;
-		naui_list_push(track->blocks, uph_song_timeline_block_create(uph_snap_beat_floor(beat, state->snap_resolution, state->zoom.x), uph_state.shared.selected_resource.index, uph_state.shared.selected_resource.type));
+		Uph_TimelineBlock created = uph_song_timeline_block_create(uph_snap_beat_floor(beat, state->snap_resolution, state->zoom.x), uph_state.shared.selected_resource.index, uph_state.shared.selected_resource.type);
+		created.selected = true;
+		naui_list_push(track->blocks, created);
 		uph_midi_editor_set_ghost_anchor(track, state->drag.block_index);
 
 		if (track->type == UPH_RESOURCE_NONE)
@@ -534,6 +536,7 @@ static Uph_TimelineBlock uph__song_timeline_dropped_block_at(double start_beat, 
 	uph_block_select_all(false);
 
 	Uph_TimelineBlock block = uph_song_timeline_block_create(start_beat, index, type);
+	block.selected = true;
 	if (type == UPH_RESOURCE_SAMPLE)
 	{
 		const Uph_DragResource resource = { .type = type, .index = index };

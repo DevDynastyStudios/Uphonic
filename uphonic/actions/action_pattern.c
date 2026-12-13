@@ -42,6 +42,16 @@ typedef struct
 typedef struct
 {
 	Uph_ResourceIndex pattern_index;
+	Naui_List(Uph_MidiNote) old_notes;
+	Naui_List(Uph_MidiNote) new_notes;
+	Naui_List(Uph_MidiPedalEvent) old_pedals;
+	Naui_List(Uph_MidiPedalEvent) new_pedals;
+	bool applied_live;
+} Uph_ActionNotesRecord;
+
+typedef struct
+{
+	Uph_ResourceIndex pattern_index;
 	uint32_t note_index;
 	Uph_MidiNote note;
 	bool applied_live;
@@ -221,6 +231,7 @@ bool uph__action_pattern_import_execute(void* userdata)
 	pattern.notes = naui_list_clone(data->pattern.notes);
 	pattern.pedals = NULL;
 	pattern.visual.lifetime = 0.0f;
+	pattern.name = uph_resources_unique_name(UPH_RESOURCE_PATTERN, pattern.name);
 	naui_list_push(uph_state.project.midi_patterns, pattern);
 
 	data->resource_index = (Uph_ResourceIndex)naui_list_len(uph_state.project.midi_patterns) - 1;
@@ -1164,6 +1175,63 @@ static bool uph_pedals_apply(Uph_ResourceIndex pattern_index, Naui_List(Uph_Midi
 	naui_list_free(previous);
 	uph_state.shared.current_pattern_updated = true;
 	return true;
+}
+
+static bool uph_notes_record_apply(Uph_ResourceIndex pattern_index, Naui_List(Uph_MidiNote) notes, Naui_List(Uph_MidiPedalEvent) pedals)
+{
+	Uph_MidiPattern* pattern = uph_note_pattern(pattern_index);
+	if (!pattern)
+		return false;
+
+	uph_audio_engine_lock();
+	Naui_List(Uph_MidiNote) previous_notes = pattern->notes;
+	Naui_List(Uph_MidiPedalEvent) previous_pedals = pattern->pedals;
+	pattern->notes = naui_list_clone(notes);
+	pattern->pedals = naui_list_clone(pedals);
+	uph_audio_engine_unlock();
+
+	for (uint32_t i = 0; i < (uint32_t)naui_list_len(pattern->notes); i++)
+		pattern->notes[i].selected = false;
+	for (uint32_t i = 0; i < (uint32_t)naui_list_len(pattern->pedals); i++)
+		pattern->pedals[i].selected = false;
+
+	naui_list_free(previous_notes);
+	naui_list_free(previous_pedals);
+	uph_state.shared.current_pattern_updated = true;
+	return true;
+}
+
+bool uph__action_notes_record_execute(void* userdata)
+{
+	Uph_ActionNotesRecord* data = userdata;
+	if (data->applied_live)
+	{
+		data->applied_live = false;
+		return uph_note_pattern(data->pattern_index) != NULL;
+	}
+
+	return uph_notes_record_apply(data->pattern_index, data->new_notes, data->new_pedals);
+}
+
+bool uph__action_notes_record_undo(void* userdata)
+{
+	Uph_ActionNotesRecord* data = userdata;
+	return uph_notes_record_apply(data->pattern_index, data->old_notes, data->old_pedals);
+}
+
+bool uph__action_notes_record_redo(void* userdata)
+{
+	Uph_ActionNotesRecord* data = userdata;
+	return uph_notes_record_apply(data->pattern_index, data->new_notes, data->new_pedals);
+}
+
+void uph__action_notes_record_destroy(void* userdata)
+{
+	Uph_ActionNotesRecord* data = userdata;
+	naui_list_free(data->old_notes);
+	naui_list_free(data->new_notes);
+	naui_list_free(data->old_pedals);
+	naui_list_free(data->new_pedals);
 }
 
 bool uph__action_pedals_edit_execute(void* userdata)

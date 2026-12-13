@@ -1,5 +1,3 @@
-#define UPH_AUTOSAVE_FORCE_SECONDS 30
-
 typedef struct
 {
 	uint64_t seen_revision;
@@ -98,9 +96,10 @@ void uph_autosave_update(void)
 	if (uph_state.shared.song_timeline_playing || naui_string_is_empty(uph_state.project.title))
 		return;
 
-	const uint64_t force_seconds = NAUI_MAX((uint64_t)UPH_AUTOSAVE_FORCE_SECONDS, (uint64_t)idle_seconds);
+	const int32_t force_timer = uph_state.settings.general.autosave_force_timer;
+	const uint64_t force_seconds = NAUI_MAX((uint64_t)force_timer, (uint64_t)idle_seconds);
 	const bool idle = uph__autosave_elapsed(now, uph_state._last_modified_time) >= (uint64_t)idle_seconds;
-	const bool forced = uph__autosave_elapsed(now, state->dirty_since) >= force_seconds;
+	const bool forced = force_timer > 0 && uph__autosave_elapsed(now, state->dirty_since) >= force_seconds;
 	if (!idle && !forced)
 		return;
  

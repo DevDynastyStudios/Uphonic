@@ -216,6 +216,7 @@ typedef struct
 	struct
 	{
 		float anchor_x;
+		float applied_scroll_x;
 		bool anchored;
 	}
 	follow;

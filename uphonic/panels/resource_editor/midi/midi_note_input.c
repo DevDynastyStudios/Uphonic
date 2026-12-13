@@ -310,7 +310,7 @@ static void uph__note_input_begin_drag(Uph_MidiEditorState *editor, Uph_MidiPatt
 	else if (!note->selected)
 	{
 		uph_note_select_all(pattern, false);
-		note->selected = drag->select_tool;
+		note->selected = true;
 	}
 
 	if (note->selected)
@@ -443,7 +443,7 @@ static void uph__note_input_finish_drag(Uph_MidiEditorState *editor, Uph_MidiPat
 		if (!changed && !drag->moved && !drag->additive)
 		{
 			uph_note_select_all(pattern, false);
-			if (drag->select_tool && drag->note_index < (uint32_t)naui_list_len(pattern->notes))
+			if (drag->note_index < (uint32_t)naui_list_len(pattern->notes))
 				pattern->notes[drag->note_index].selected = true;
 		}
 	}
@@ -615,7 +615,8 @@ static void uph__note_input_update_draw(Uph_MidiEditorState *editor, Leaf_Boundi
 		.start_beat = fmax(0.0, uph_snap_beat_floor(beat, editor->snap_resolution, editor->view.zoom.x)),
 		.length_beats = input->last_note_length,
 		.key_number = key_number,
-		.velocity = input->last_note_velocity
+		.velocity = input->last_note_velocity,
+		.selected = true
 	};
 
 	uph_note_select_all(pattern, false);

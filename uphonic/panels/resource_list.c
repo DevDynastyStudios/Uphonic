@@ -369,7 +369,10 @@ static void uph_resource_list_click_select(Uph_ResourceType type, Uph_ResourceIn
     else if (uph_ui_shift_down())
         uph_resource_list_select_range(type, index);
     else
+    {
         uph_resource_list_select_single(type, index);
+        naui_panel_focus(uph_state.panels.resource_editor);
+    }
 }
 
 static void uph_resource_list_finish_rename(void)
@@ -684,6 +687,14 @@ static void uph_resource_list_open_sample_dialog(void)
     naui_dialog_title_set(UPH_RESOURCE_LIST_ADD_SAMPLE_DIALOG_KEY, NAUI_TR("resource_list.sample.add"));
 }
 
+float uph_resource_list_width_for_columns(uint32_t columns)
+{
+    const float items = (float)(columns * NAUI_DPI(172) + (columns - 1) * NAUI_DPI(6));
+    const float card = (float)(2 * NAUI_DPI(UPH_RESOURCE_LIST_CARD_PADDING) + 4);
+    const float list = (float)(2 * NAUI_DPI(10) + NAUI_DPI(16));
+    return items + card + list + NAUI_DPI(4);
+}
+
 void uph_resource_list_plus_box(Uph_ResourceType type, Leaf_ID id)
 {
     leaf({
@@ -944,4 +955,4 @@ static void uph_resource_list_on_update(void)
     }
 
     uph_particles_render(&state->particles);
-}
+}

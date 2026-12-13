@@ -120,6 +120,8 @@ typedef struct
 
 	const Uph_KeybindInfo *capturing_keybind;
 	float shortcuts_scroll;
+	float input_level_left;
+	float input_level_right;
 	Naui_String shortcuts_filter;
 }
 Uph_SettingsState;
@@ -144,6 +146,58 @@ static const char *const uph_settings_input_channel_labels[] = { "1", "2" };
 static const uint32_t uph_settings_snap_values[] = { UPH_SNAP_BEAT, UPH_SNAP_HALF, UPH_SNAP_THIRD, UPH_SNAP_QUARTER, UPH_SNAP_SIXTH, UPH_SNAP_EIGHTH, UPH_SNAP_SIXTEENTH };
 static const char *const uph_settings_snap_labels[] = { "Beat", "1/2", "1/3", "1/4", "1/6", "1/8", "1/16" };
 
+static void uph_settings_push_default_plugin_path(Uph_PluginSettings *plugin, const char *base, const char *sub)
+{
+	if (!base || !base[0])
+		return;
+
+	const Naui_Path path = naui_path_normalize(naui_path_join(naui_path_from_cstr(base), naui_path_from_cstr(sub)));
+	if (!naui_path_is_directory(path))
+		return;
+
+	for (uint32_t i = 0; i < (uint32_t)naui_list_len(plugin->plugin_paths); i++)
+	{
+		if (strcmp(naui_path_normalize(plugin->plugin_paths[i]).data, path.data) == 0)
+			return;
+	}
+	naui_list_push(plugin->plugin_paths, path);
+}
+
+void uph_settings_add_default_plugin_paths(Uph_PluginSettings *plugin)
+{
+#if NAUI_WINDOWS
+	const char *common = getenv("CommonProgramFiles");
+	const char *program_files = getenv("ProgramFiles");
+	const char *local = getenv("LOCALAPPDATA");
+	uph_settings_push_default_plugin_path(plugin, common, "VST3");
+	uph_settings_push_default_plugin_path(plugin, common, "CLAP");
+	uph_settings_push_default_plugin_path(plugin, common, "VST2");
+	uph_settings_push_default_plugin_path(plugin, program_files, "VSTPlugins");
+	uph_settings_push_default_plugin_path(plugin, program_files, "Steinberg/VSTPlugins");
+	uph_settings_push_default_plugin_path(plugin, local, "Programs/Common/VST3");
+	uph_settings_push_default_plugin_path(plugin, local, "Programs/Common/CLAP");
+#elif NAUI_MACOS
+	const char *home = getenv("HOME");
+	uph_settings_push_default_plugin_path(plugin, "/Library/Audio/Plug-Ins", "VST3");
+	uph_settings_push_default_plugin_path(plugin, "/Library/Audio/Plug-Ins", "CLAP");
+	uph_settings_push_default_plugin_path(plugin, "/Library/Audio/Plug-Ins", "VST");
+	uph_settings_push_default_plugin_path(plugin, home, "Library/Audio/Plug-Ins/VST3");
+	uph_settings_push_default_plugin_path(plugin, home, "Library/Audio/Plug-Ins/CLAP");
+	uph_settings_push_default_plugin_path(plugin, home, "Library/Audio/Plug-Ins/VST");
+#else
+	const char *home = getenv("HOME");
+	uph_settings_push_default_plugin_path(plugin, home, ".vst3");
+	uph_settings_push_default_plugin_path(plugin, home, ".clap");
+	uph_settings_push_default_plugin_path(plugin, home, ".vst");
+	uph_settings_push_default_plugin_path(plugin, "/usr/lib", "vst3");
+	uph_settings_push_default_plugin_path(plugin, "/usr/lib", "clap");
+	uph_settings_push_default_plugin_path(plugin, "/usr/lib", "vst");
+	uph_settings_push_default_plugin_path(plugin, "/usr/local/lib", "vst3");
+	uph_settings_push_default_plugin_path(plugin, "/usr/local/lib", "clap");
+	uph_settings_push_default_plugin_path(plugin, "/usr/local/lib", "vst");
+#endif
+}
+
 void uph_settings_set_defaults(void)
 {
 	Uph_Settings *settings = &uph_state.settings;
@@ -156,6 +210,7 @@ void uph_settings_set_defaults(void)
 	settings->general.layout = naui_string_from_cstr("");
 	settings->general.ui_scale = 1.0f;
 	settings->general.autosave_idle_timer = 5;
+	settings->general.autosave_force_timer = 30;
 	settings->general.undo_history_limit = 100;
 	settings->general.confirm_on_exit = true;
 	settings->general.confirm_on_delete = true;
@@ -184,6 +239,7 @@ void uph_settings_set_defaults(void)
 	settings->ui.show_tooltips = true;
 
 	settings->midi.record_quantize = false;
+	settings->midi.sustain_extends_notes = false;
 	settings->midi.record_quantize_grid = UPH_SNAP_SIXTEENTH;
 	settings->midi.count_in_bars = 0;
 	settings->midi.grid_division = UPH_SNAP_QUARTER;
@@ -203,6 +259,8 @@ void uph_settings_set_defaults(void)
 	settings->midi.voice_chord_top = false;
 
 	settings->plugin.sandbox_plugins = false;
+	naui_list_clear(settings->plugin.plugin_paths);
+	uph_settings_add_default_plugin_paths(&settings->plugin);
 
 	settings->browser.preview_volume = 0.8f;
 	settings->browser.auto_preview = true;
@@ -243,6 +301,7 @@ void uph_settings_sanitize(void)
 
 	settings->general.ui_scale = NAUI_CLAMP(settings->general.ui_scale, UPH_SETTINGS_UI_SCALE_MIN, UPH_SETTINGS_UI_SCALE_MAX);
 	settings->general.autosave_idle_timer = NAUI_CLAMP(settings->general.autosave_idle_timer, 0, UPH_SETTINGS_AUTOSAVE_MAX);
+	settings->general.autosave_force_timer = NAUI_CLAMP(settings->general.autosave_force_timer, 0, UPH_SETTINGS_AUTOSAVE_MAX);
 	settings->general.undo_history_limit = NAUI_CLAMP(settings->general.undo_history_limit, (uint32_t)UPH_SETTINGS_UNDO_MIN, (uint32_t)UPH_SETTINGS_UNDO_MAX);
 
 	settings->audio.sample_rate = uph_settings_nearest(settings->audio.sample_rate, uph_settings_sample_rates, UPH_SETTINGS_COUNT(uph_settings_sample_rates));
@@ -655,6 +714,11 @@ void uph_settings_open_midi_ports(const bool use_first_device)
 
 	if (input)
 		uph_settings_select_midi_input(input);
+	else if (midi->input)
+	{
+		cmidi_close(midi->input);
+		midi->input = NULL;
+	}
 }
 
 static void uph_settings_row_begin(const char *label, const Leaf_ID label_id)
@@ -994,6 +1058,12 @@ static void uph_settings_page_general(Uph_SettingsState *data)
 		uph_settings_hint(NAUI_TR("settings.general.autosave_hint"));
 	}
 
+	UPH_SETTINGS_ROW(NAUI_TR("settings.general.autosave_force"), UPH_SETTINGS_NO_ID)
+	{
+		uph_ui_drag_int(&general->autosave_force_timer, leaf_id("uph_settings_autosave_force"), 0.25f, 0, UPH_SETTINGS_AUTOSAVE_MAX, NAUI_TR("settings.general.autosave.format"), UPH_UI_DRAG_FLAG_CLAMPED);
+		uph_settings_hint(NAUI_TR("settings.general.autosave_force_hint"));
+	}
+
 	// UPH_SETTINGS_ROW(NAUI_TR("settings.general.undo_limit"), UPH_SETTINGS_NO_ID)
 	// {
 	// 	uph_settings_drag_u32(&general->undo_history_limit, leaf_id("uph_settings_undo_limit"), 1.0f, UPH_SETTINGS_UNDO_MIN, UPH_SETTINGS_UNDO_MAX, "%d steps");
@@ -1184,13 +1254,71 @@ static void uph_settings_page_themes(Uph_SettingsState *data)
 	uph_ui_end_scroll_container(&container);
 }
 
+typedef struct
+{
+	float left;
+	float right;
+}
+Uph_SettingsInputMeter;
+
+static void uph_settings_input_meter_bar(float x, float y, float width, float height, float level)
+{
+	const float db = uph_linear_to_db(level);
+	const float fraction = NAUI_CLAMP((db - UPH_MIXER_DB_MIN) / (0.0f - UPH_MIXER_DB_MIN), 0.0f, 1.0f);
+	if (fraction <= 0.0f)
+		return;
+
+	const Naui_Color color = db >= -1.0f ? uph_state.colors.mixer_meter_high : db >= -12.0f ? uph_state.colors.mixer_meter_medium : uph_state.colors.mixer_meter_low;
+	naui_fill_rect((Naui_Vec2){ x, y }, (Naui_Vec2){ width * fraction, height }, color, 0.0f, NAUI_CORNER_NONE);
+}
+
+static void uph_settings_input_meter_draw(Leaf_BoundingBox box, Uph_SettingsInputMeter *meter)
+{
+	const float gap = NAUI_DPI(1);
+	const float half = (box.height - gap) * 0.5f;
+	uph_settings_input_meter_bar(box.x, box.y, box.width, half, meter->left);
+	uph_settings_input_meter_bar(box.x, box.y + half + gap, box.width, half, meter->right);
+}
+
+static void uph_settings_input_meter(Uph_SettingsState *data)
+{
+	float peak_left, peak_right;
+	uph_audio_engine_take_input_peak(&peak_left, &peak_right);
+
+	const float decay = powf(0.05f, naui_delta_time());
+	data->input_level_left = fmaxf(peak_left, data->input_level_left * decay);
+	data->input_level_right = fmaxf(peak_right, data->input_level_right * decay);
+
+	Uph_SettingsInputMeter meter = { data->input_level_left, data->input_level_right };
+	leaf({
+		.custom_draw = (Leaf_CustomDrawFn)uph_settings_input_meter_draw,
+		.custom_draw_data = LEAF_DATA_SLICE(meter),
+		.size = { .width = LEAF_SIZE_FIXED(NAUI_DPI(200)), .height = LEAF_SIZE_FIXED(NAUI_DPI(10)) },
+		.color = uph_state.colors.ui_well_bg
+	});
+
+	const float level = fmaxf(data->input_level_left, data->input_level_right);
+	char text[32];
+	if (uph_audio_engine_input_channel_count() == 0)
+		snprintf(text, sizeof(text), "%s", NAUI_TR("settings.audio.input_level.none"));
+	else if (level <= 1e-5f)
+		snprintf(text, sizeof(text), "-inf dB");
+	else
+		snprintf(text, sizeof(text), "%.1f dB", uph_linear_to_db(level));
+	uph_settings_hint(text);
+}
+
 static void uph_settings_page_audio(Uph_SettingsState *data)
 {
 	Uph_AudioSettings *audio = &uph_state.settings.audio;
 	Uph_AudioSettings *pending = &data->audio_pending;
 
 	if (uph_settings_section(NAUI_TR("settings.audio.devices"), true, NAUI_TR("settings.refresh"), leaf_id("uph_settings_audio_refresh")))
+	{
+		uph_audio_engine_stop();
+		uph_audio_engine_recreate();
 		uph_settings_refresh_audio_devices(data);
+	}
 
 	if (uph_asio_supported())
 	{
@@ -1264,6 +1392,11 @@ static void uph_settings_page_audio(Uph_SettingsState *data)
 	{
 		uph_ui_drag_float(&audio->monitor_volume_db, leaf_id("uph_settings_monitor_volume"), 0.1f, UPH_MIXER_DB_MIN, UPH_MIXER_DB_MAX, "%.2f", UPH_UI_DRAG_FLAG_CLAMPED);
 		uph_settings_hint("dB");
+	}
+
+	UPH_SETTINGS_ROW(NAUI_TR("settings.audio.input_level"), UPH_SETTINGS_NO_ID)
+	{
+		uph_settings_input_meter(data);
 	}
 
 	uph_settings_section(NAUI_TR("settings.audio.performance"), false, NULL, UPH_SETTINGS_NO_ID);
@@ -1364,7 +1497,7 @@ static void uph_settings_page_midi(Uph_SettingsState *data)
 	Uph_MIDISettings *midi = &uph_state.settings.midi;
 
 	if (uph_settings_section(NAUI_TR("settings.midi.devices"), true, NAUI_TR("settings.refresh"), leaf_id("uph_settings_midi_refresh")))
-		uph_settings_refresh_midi_devices(data);
+		uph_settings_open_midi_ports(false);
 
 	UPH_SETTINGS_ROW(NAUI_TR("settings.midi.input"), UPH_SETTINGS_NO_ID)
 	{
@@ -1382,6 +1515,7 @@ static void uph_settings_page_midi(Uph_SettingsState *data)
 	uph_settings_section(NAUI_TR("settings.midi.recording"), false, NULL, UPH_SETTINGS_NO_ID);
 
 	uph_settings_checkbox_row(NAUI_TR("settings.midi.record_quantize"), &midi->record_quantize, leaf_id("uph_settings_record_quantize"));
+	uph_settings_checkbox_row(NAUI_TR("settings.midi.sustain_extends_notes"), &midi->sustain_extends_notes, leaf_id("uph_settings_sustain_extends_notes"));
 
 	UPH_SETTINGS_ROW(NAUI_TR("settings.midi.quantize_grid"), UPH_SETTINGS_NO_ID)
 	{

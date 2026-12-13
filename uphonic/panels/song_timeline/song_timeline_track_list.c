@@ -150,7 +150,7 @@ static void uph__song_timeline_finish_rename(Uph_Track *track)
 {
 	Uph_SongTimelineState *state = &uph__song_timeline_state;
 	if (!track->name.length)
-		track->name = naui_string_from_cstr(NAUI_TR("song_timeline.track.title"));
+		track->name = uph_resources_unique_track_name();
 
 	if (!naui_strings_equal(track->name, state->rename_old_name, true))
 	{

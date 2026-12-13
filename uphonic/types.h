@@ -79,6 +79,7 @@ typedef struct Uph_MIDISettings
 	bool midi_thru_enabled;
 	bool record_over_dub;
 	bool record_quantize;
+	bool sustain_extends_notes;
 
 	float voice_gate_db;
 	int32_t voice_latency_ms;
@@ -484,6 +485,7 @@ Uph_Automation;
 typedef struct
 {
 	Naui_String title;
+	Naui_String export_name;
 	Naui_Path folder;
 	Uph_Version project_version;
 	Uph_TimeSignature time_signature;
