@@ -206,10 +206,14 @@
 "resource_editor.title": "Éditeur de ressources",
 
 "resource_list.automations.title": "Automatisations",
+"resource_list.convert_midi": "Convertir en MIDI",
+"resource_list.convert_midi_layers": "Convertir en calques MIDI",
 "resource_list.duplicate": "Dupliquer",
 "resource_list.patterns.title": "Motifs",
 "resource_list.remove": "Supprimer",
 "resource_list.rename": "Renommer",
+"sample.convert.layer_name": "${0} Calque ${1}",
+"sample.convert.pattern_name": "${0} MIDI",
 "resource_list.samples.title": "Échantillons",
 "resource_list.title": "Ressources",
 

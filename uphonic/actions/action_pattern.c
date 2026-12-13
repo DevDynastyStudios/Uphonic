@@ -34,6 +34,13 @@ typedef struct
 
 typedef struct
 {
+	Uph_MidiPattern pattern;
+	Uph_ResourceIndex resource_index;
+	bool resource_exists;
+} Uph_ActionPatternImport;
+
+typedef struct
+{
 	Uph_ResourceIndex pattern_index;
 	uint32_t note_index;
 	Uph_MidiNote note;
@@ -202,6 +209,44 @@ bool uph__action_pattern_duplicate_undo(void* userdata)
 	uph_action_resource_removed(UPH_RESOURCE_PATTERN, data->new_index);
 	data->resource_exists = false;
 	return true;
+}
+
+#pragma endregion
+
+#pragma region Pattern Import
+bool uph__action_pattern_import_execute(void* userdata)
+{
+	Uph_ActionPatternImport* data = userdata;
+	Uph_MidiPattern pattern = data->pattern;
+	pattern.notes = naui_list_clone(data->pattern.notes);
+	pattern.pedals = NULL;
+	pattern.visual.lifetime = 0.0f;
+	naui_list_push(uph_state.project.midi_patterns, pattern);
+
+	data->resource_index = (Uph_ResourceIndex)naui_list_len(uph_state.project.midi_patterns) - 1;
+	data->resource_exists = true;
+	uph_action_resource_restored(UPH_RESOURCE_PATTERN, data->resource_index);
+	return true;
+}
+
+bool uph__action_pattern_import_undo(void* userdata)
+{
+	Uph_ActionPatternImport* data = userdata;
+	if (!data->resource_exists || data->resource_index >= (uint32_t)naui_list_len(uph_state.project.midi_patterns))
+		return false;
+
+	uph_midi_pattern_free_events(&uph_state.project.midi_patterns[data->resource_index]);
+	naui_list_remove(uph_state.project.midi_patterns, data->resource_index);
+	uph_action_resource_removed(UPH_RESOURCE_PATTERN, data->resource_index);
+	data->resource_exists = false;
+	return true;
+}
+
+void uph__action_pattern_import_destroy(void* userdata)
+{
+	Uph_ActionPatternImport* data = userdata;
+	naui_list_free(data->pattern.notes);
+	data->pattern.notes = NULL;
 }
 
 #pragma endregion

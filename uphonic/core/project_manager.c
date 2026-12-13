@@ -16,6 +16,7 @@ static void uph__project_adopt_folder_files(Uph_Project *project, const Naui_Pat
 static void uph__project_close(Uph_Project *project)
 {
 	uph_project_flush_pending_samples(false);
+	uph_sample_to_midi_cancel_all();
 
 	if (naui_string_is_empty(project->title))
 		return;

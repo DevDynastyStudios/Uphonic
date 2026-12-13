@@ -259,11 +259,15 @@
 	"resource_editor.title": "Resource Editor",
 
 	"resource_list.automations.title": "Automations",
+	"resource_list.convert_midi": "Convert to MIDI",
+	"resource_list.convert_midi_layers": "Convert to MIDI Layers",
 	"resource_list.duplicate": "Duplicate",
 	"resource_list.patterns.title": "Patterns",
 	"resource_list.remove": "Remove",
 	"resource_list.rename": "Rename",
 	"resource_list.sample.add": "Add Samples",
+	"sample.convert.layer_name": "${0} Layer ${1}",
+	"sample.convert.pattern_name": "${0} MIDI",
 	"resource_list.samples.title": "Samples",
 	"resource_list.title": "Resources",
 

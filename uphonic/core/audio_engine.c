@@ -1792,6 +1792,12 @@ double uph_sample_effective_time_scale(const Uph_Sample *sample, double bpm)
     return time_scale * uph__sample_tempo_bpm(sample) / bpm;
 }
 
+uint32_t uph_sample_frame_rate(void)
+{
+    const uint32_t rate = uph__audio_engine_state.device.sampleRate;
+    return rate ? rate : uph_state.settings.audio.sample_rate;
+}
+
 double uph_sample_block_length_beats(const Uph_Sample *sample, const Uph_SampleData *data, double start_beat)
 {
     Uph_AudioEngineState *state = &uph__audio_engine_state;

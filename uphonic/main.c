@@ -297,6 +297,7 @@ void naui_app_end(void)
 	uph_plugin_scan_shutdown();
 	uph_sample_browser_shutdown();
 	uph_project_flush_pending_samples(false);
+	uph_sample_to_midi_cancel_all();
 	naui_jobs_shutdown();
 
 	naui_log(NAUI_LOG_INFO, "Saving Settings...");
@@ -371,6 +372,7 @@ void naui_app_update(void)
 	uph_tempo_map_update();
 	uph_audio_engine_update();
 	uph_project_update_pending_samples();
+	uph_sample_to_midi_update();
 
 	uph__update_panel_titles();
 	naui_keybind_set_enabled(!uph_dialog_blocks_input() && !uph_ui_any_textfield_active() && !uph_plugin_editor_take_keyboard());

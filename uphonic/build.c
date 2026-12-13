@@ -27,6 +27,8 @@
 #include "core/voice_tracker.h"
 #include "core/voice_poly.h"
 #include "core/voice_input.h"
+#include "core/audio_to_midi.h"
+#include "core/sample_to_midi.h"
 
 #include "actions/action_manager.h"
 
@@ -112,6 +114,8 @@
 #include "core/voice_tracker.c"
 #include "core/voice_poly.c"
 #include "core/voice_input.c"
+#include "core/audio_to_midi.c"
+#include "core/sample_to_midi.c"
 
 #include "panels/file_dialog.c"
 

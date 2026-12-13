@@ -2,6 +2,7 @@
 #define UPH_ACTION_PATTERN_DELETE "Pattern Delete"
 #define UPH_ACTION_PATTERN_RENAME "Pattern Rename"
 #define UPH_ACTION_PATTERN_DUPLICATE "Pattern Duplicate"
+#define UPH_ACTION_PATTERN_IMPORT "Pattern Import"
 
 #define UPH_ACTION_SAMPLE_DELETE "Sample Delete"
 #define UPH_ACTION_SAMPLE_RENAME "Sample Rename"
@@ -10,6 +11,7 @@
 
 #define UPH_ACTION_RESOURCES_DELETE_GROUP "Resources Delete"
 #define UPH_ACTION_RESOURCES_DUPLICATE_GROUP "Resources Duplicate"
+#define UPH_ACTION_SAMPLE_TO_MIDI_GROUP "Sample To MIDI"
 
 #define UPH_ACTION_TRACK_CREATE "Track Create"
 #define UPH_ACTION_TRACK_DELETE "Track Delete"
