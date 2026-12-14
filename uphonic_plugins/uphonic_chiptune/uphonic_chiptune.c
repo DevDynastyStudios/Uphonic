@@ -26,6 +26,7 @@
 #include "synth.c"
 #include "params.c"
 #include "presets.c"
+#include "gui_font.c"
 #include "gui_draw.c"
 #include "gui_view.c"
 

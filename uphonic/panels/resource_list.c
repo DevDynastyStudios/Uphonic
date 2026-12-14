@@ -369,7 +369,10 @@ static void uph_resource_list_click_select(Uph_ResourceType type, Uph_ResourceIn
     else if (uph_ui_shift_down())
         uph_resource_list_select_range(type, index);
     else
+    {
         uph_resource_list_select_single(type, index);
+        naui_panel_focus(uph_state.panels.resource_editor);
+    }
 }
 
 static void uph_resource_list_finish_rename(void)
@@ -528,6 +531,39 @@ static void uph_resource_list_render_pending_sample(Uph_PendingSample *pending, 
     );
 }
 
+static void uph_resource_list_render_pending_conversion(Uph_SampleToMidiPending *pending, uint32_t index)
+{
+    Uph_ResourceListState *state = &uph__resource_list_state;
+    const Leaf_ID id = leaf_id_indexed("uph_pattern_list_pending_item", index);
+    pending->lifetime = naui_app_animations_enabled() ? NAUI_CLAMP01(pending->lifetime + naui_delta_time() * NAUI_UI_ANIM_SPEED) : 1.0f;
+
+    if (uph_ui_widget_hovered(id))
+        state->item_hovered = true;
+
+    Naui_Color spinner_color = uph_state.colors.resource_list_item_fg;
+    uph_resource_list_box(
+        &pending->name,
+        uph_ui_spinner_custom_draw,
+        LEAF_DATA_SLICE(spinner_color),
+        id,
+        pending->lifetime,
+        false,
+        false,
+        false,
+        NAUI_TR("pattern.default.name")
+    );
+}
+
+static void uph_resource_list_convert_selected_samples(bool layers)
+{
+    for (uint32_t i = 0; i < uph_resource_list_count(UPH_RESOURCE_SAMPLE); i++)
+    {
+        const bool *flag = uph_resource_list_selected_flag(UPH_RESOURCE_SAMPLE, i);
+        if (flag && *flag)
+            uph_sample_to_midi_start(i, layers);
+    }
+}
+
 static void uph_resource_list_render_drag(const void *payload)
 {
     const Uph_DragResource *resource = payload;
@@ -649,6 +685,14 @@ static void uph_resource_list_open_sample_dialog(void)
         return;
 
     naui_dialog_title_set(UPH_RESOURCE_LIST_ADD_SAMPLE_DIALOG_KEY, NAUI_TR("resource_list.sample.add"));
+}
+
+float uph_resource_list_width_for_columns(uint32_t columns)
+{
+    const float items = (float)(columns * NAUI_DPI(172) + (columns - 1) * NAUI_DPI(6));
+    const float card = (float)(2 * NAUI_DPI(UPH_RESOURCE_LIST_CARD_PADDING) + 4);
+    const float list = (float)(2 * NAUI_DPI(10) + NAUI_DPI(16));
+    return items + card + list + NAUI_DPI(4);
 }
 
 void uph_resource_list_plus_box(Uph_ResourceType type, Leaf_ID id)
@@ -861,6 +905,8 @@ static void uph_resource_list_on_update(void)
         {
             for (uint32_t i = 0; i < (uint32_t)naui_list_len(uph_state.project.midi_patterns); i++)
                 uph_resource_list_render_resource(i, UPH_RESOURCE_PATTERN, context_menu, uph_resource_list_item_id(UPH_RESOURCE_PATTERN, i));
+            for (uint32_t i = 0; i < uph_sample_to_midi_pending_count(); i++)
+                uph_resource_list_render_pending_conversion(uph_sample_to_midi_pending(i), i);
             uph_resource_list_plus_box(UPH_RESOURCE_PATTERN, leaf_id("uph_pattern_list_plus"));
         }
 
@@ -893,6 +939,15 @@ static void uph_resource_list_on_update(void)
     if (uph_ui_menu_item(context_menu, NAUI_TR("resource_list.duplicate"), leaf_id("uph_pattern_duplicate")))
         uph_resource_list_duplicate_selected();
 
+    if (uph_state.shared.selected_resource.type == UPH_RESOURCE_SAMPLE)
+    {
+        if (uph_ui_menu_item(context_menu, NAUI_TR("resource_list.convert_midi"), leaf_id("uph_sample_convert_midi")))
+            uph_resource_list_convert_selected_samples(false);
+
+        if (uph_ui_menu_item(context_menu, NAUI_TR("resource_list.convert_midi_layers"), leaf_id("uph_sample_convert_midi_layers")))
+            uph_resource_list_convert_selected_samples(true);
+    }
+
     if (!menu_was_open && !state->item_hovered && naui_any_mouse_pressed())
     {
         uph_resource_list_clear_selection();
@@ -900,4 +955,4 @@ static void uph_resource_list_on_update(void)
     }
 
     uph_particles_render(&state->particles);
-}
+}

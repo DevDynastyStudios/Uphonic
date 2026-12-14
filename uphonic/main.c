@@ -167,15 +167,16 @@ static void uph__route_monitored_note_event(Uph_Track* track, uint8_t note, uint
 	}
 }
  
+// Live input lock for cmidi thread and the sing to note worker
 static volatile ma_spinlock uph__midi_input_lock;
  
-void uph_midi_dispatch_note(bool note_on, uint8_t note, uint8_t velocity, float time)
+void uph_midi_dispatch_note(bool note_on, uint8_t note, uint8_t velocity, float time, bool from_voice)
 {
 	Uph_MidiEditorState *state = &uph__midi_editor_state;
 	ma_spinlock_lock(&uph__midi_input_lock);
  
 	uph_piano_set_external_key(&state->piano, note, note_on);
-	uph_midi_recorder_input_at(time, note_on, note, velocity);
+	uph_midi_recorder_input_at(time, note_on, note, velocity, from_voice);
  
 	const Uph_Track *voice = uph_midi_preview_voice();
 	if (!note_on || velocity == 0)
@@ -186,6 +187,29 @@ void uph_midi_dispatch_note(bool note_on, uint8_t note, uint8_t velocity, float 
 	for (uint32_t i = 0; i < (uint32_t)naui_list_len(uph_state.project.tracks); i++)
 	{
 		uph__route_monitored_note_event(&uph_state.project.tracks[i], note, velocity, note_on);
+	}
+ 
+	ma_spinlock_unlock(&uph__midi_input_lock);
+}
+ 
+void uph_midi_dispatch_retune(uint8_t from_note, uint8_t to_note, uint8_t velocity, float time)
+{
+	Uph_MidiEditorState *state = &uph__midi_editor_state;
+	ma_spinlock_lock(&uph__midi_input_lock);
+ 
+	uph_piano_set_external_key(&state->piano, from_note, false);
+	uph_piano_set_external_key(&state->piano, to_note, true);
+	uph_midi_recorder_retune_at(time, from_note, to_note, velocity);
+ 
+	const Uph_Track *voice = uph_midi_preview_voice();
+	uph_midi_preview_note_off(from_note);
+	if (voice && uph_midi_preview_voice_monitoring() && !uph_track_monitors_instrument(voice))
+		uph_midi_preview_note_on(to_note, velocity);
+ 
+	for (uint32_t i = 0; i < (uint32_t)naui_list_len(uph_state.project.tracks); i++)
+	{
+		uph__route_monitored_note_event(&uph_state.project.tracks[i], from_note, 0, false);
+		uph__route_monitored_note_event(&uph_state.project.tracks[i], to_note, velocity, true);
 	}
  
 	ma_spinlock_unlock(&uph__midi_input_lock);
@@ -204,7 +228,7 @@ void uph_midi_on_input(const cmidi_event_t* event, void* userdata)
 	}
  
 	if (event->type == CMIDI_NOTE_ON || event->type == CMIDI_NOTE_OFF)
-		uph_midi_dispatch_note(event->type == CMIDI_NOTE_ON, event->note, event->velocity, naui_time());
+		uph_midi_dispatch_note(event->type == CMIDI_NOTE_ON, event->note, event->velocity, naui_time(), false);
 }
  
 void naui_app_start(void)
@@ -273,6 +297,7 @@ void naui_app_end(void)
 	uph_plugin_scan_shutdown();
 	uph_sample_browser_shutdown();
 	uph_project_flush_pending_samples(false);
+	uph_sample_to_midi_cancel_all();
 	naui_jobs_shutdown();
 
 	naui_log(NAUI_LOG_INFO, "Saving Settings...");
@@ -347,6 +372,8 @@ void naui_app_update(void)
 	uph_tempo_map_update();
 	uph_audio_engine_update();
 	uph_project_update_pending_samples();
+	uph_midi_recorder_update();
+	uph_sample_to_midi_update();
 
 	uph__update_panel_titles();
 	naui_keybind_set_enabled(!uph_dialog_blocks_input() && !uph_ui_any_textfield_active() && !uph_plugin_editor_take_keyboard());
@@ -371,6 +398,7 @@ void naui_app_update(void)
 	const bool voice_monitoring = uph_midi_preview_voice_monitoring();
 	atomic_store_explicit(&uph__midi_instrument_monitoring, voice_monitoring || tracks_monitoring, memory_order_relaxed);
 	uph_autosave_update();
+	uph_layouts_update();
 }
  
 void naui_app_event(const Naui_AppEventData *data)

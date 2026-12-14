@@ -150,7 +150,7 @@ static void uph__song_timeline_finish_rename(Uph_Track *track)
 {
 	Uph_SongTimelineState *state = &uph__song_timeline_state;
 	if (!track->name.length)
-		track->name = naui_string_from_cstr(NAUI_TR("song_timeline.track.title"));
+		track->name = uph_resources_unique_track_name();
 
 	if (!naui_strings_equal(track->name, state->rename_old_name, true))
 	{
@@ -497,14 +497,18 @@ static void uph__song_timeline_render_automation_row(Uph_Track *track)
 static void uph__song_timeline_render_instrument_row(Uph_Track *track)
 {
 	const Leaf_ID id = leaf_id_indexed("uph_song_timeline_instrument", (uint64_t)track);
-	if (uph_plugin_loading(&track->instrument))
+	bool clicked = false;
+	leaf({ .size = { .width = LEAF_SIZE_FULL, .height = LEAF_SIZE_FIT } })
 	{
-		uph_ui_tinted_spinner_button_full(id);
-		return;
+		if (uph_plugin_loading(&track->instrument))
+			uph_ui_tinted_spinner_button_full(id);
+		else
+			clicked = uph_ui_tinted_text_button_full(track->instrument.loaded ? track->instrument.name.data : NAUI_TR("plugin.menu.instrument"), id);
+
+		uph_ui_flash_overlay(id, LEAF_ROUNDING_FIXED(NAUI_DPI(UPH_UI_FRAME_ROUNDING), LEAF_CORNER_ALL));
 	}
 
-	const char *label = track->instrument.loaded ? track->instrument.name.data : NAUI_TR("plugin.menu.instrument");
-	if (!uph_ui_tinted_text_button_full(label, id))
+	if (!clicked)
 		return;
 
 	if (!track->instrument.loaded)
@@ -727,25 +731,30 @@ void uph_song_timeline_render_track_plus(void)
 		naui_set_cursor(NAUI_CURSOR_HAND);
 	}
 
-	leaf({
-		.id = id,
-		.size = { .width = LEAF_SIZE_FIXED(header_width), .height = LEAF_SIZE_FIT },
-		.padding = LEAF_PADDING_AXES(NAUI_DPI(padding.x), NAUI_DPI(padding.y)),
-		.border = {
-			.width = 1,
-			.sides = LEAF_SIDE_ALL,
-			.color = uph_state.colors.song_timeline_header_card_border
-		},
-		.color = hovered ? uph_state.colors.ui_frame_hovered_bg : uph_state.colors.song_timeline_header,
-		.child_alignment = { .x = LEAF_ALIGN_X_CENTER, .y = LEAF_ALIGN_Y_CENTER },
-		.rounding = LEAF_ROUNDING_FIXED(NAUI_DPI(6), LEAF_CORNER_BL | LEAF_CORNER_BR)
-	})
-	leaf({
-		.image = uph_state.icons.plus,
-		.size = { .width = LEAF_SIZE_FIXED(NAUI_DPI(13)), .height = LEAF_SIZE_DERIVED },
-		.color = uph_state.colors.ui_text,
-		.aspect_ratio = 1.0f
-	});
+	leaf({ .size = { .width = LEAF_SIZE_FIT, .height = LEAF_SIZE_FIT } })
+	{
+		leaf({
+			.id = id,
+			.size = { .width = LEAF_SIZE_FIXED(header_width), .height = LEAF_SIZE_FIT },
+			.padding = LEAF_PADDING_AXES(NAUI_DPI(padding.x), NAUI_DPI(padding.y)),
+			.border = {
+				.width = 1,
+				.sides = LEAF_SIDE_ALL,
+				.color = uph_state.colors.song_timeline_header_card_border
+			},
+			.color = hovered ? uph_state.colors.ui_frame_hovered_bg : uph_state.colors.song_timeline_header,
+			.child_alignment = { .x = LEAF_ALIGN_X_CENTER, .y = LEAF_ALIGN_Y_CENTER },
+			.rounding = LEAF_ROUNDING_FIXED(NAUI_DPI(6), LEAF_CORNER_BL | LEAF_CORNER_BR)
+		})
+		leaf({
+			.image = uph_state.icons.plus,
+			.size = { .width = LEAF_SIZE_FIXED(NAUI_DPI(13)), .height = LEAF_SIZE_DERIVED },
+			.color = uph_state.colors.ui_text,
+			.aspect_ratio = 1.0f
+		});
+
+		uph_ui_flash_overlay(id, LEAF_ROUNDING_FIXED(NAUI_DPI(6), LEAF_CORNER_BL | LEAF_CORNER_BR));
+	}
 }
 
 #pragma endregion

@@ -242,6 +242,7 @@ void uph_action_initialize()
 	UPH_REGISTER_ACTION(UPH_ACTION_PATTERN_DELETE, uph__action_pattern_delete, .destroy = uph__action_pattern_delete_destroy);
 	UPH_REGISTER_ACTION(UPH_ACTION_PATTERN_RENAME, uph__action_pattern_rename);
 	UPH_REGISTER_ACTION(UPH_ACTION_PATTERN_DUPLICATE, uph__action_pattern_duplicate);
+	UPH_REGISTER_ACTION(UPH_ACTION_PATTERN_IMPORT, uph__action_pattern_import, .destroy = uph__action_pattern_import_destroy);
 
 	UPH_REGISTER_ACTION(UPH_ACTION_SAMPLE_DELETE, uph__action_sample_delete, .destroy = uph__action_sample_delete_destroy);
 	UPH_REGISTER_ACTION(UPH_ACTION_SAMPLE_RENAME, uph__action_sample_rename);
@@ -282,4 +283,5 @@ void uph_action_initialize()
 	UPH_REGISTER_ACTION(UPH_ACTION_MIDI_NOTE_VELOCITY, uph__action_note_velocity, .redo = uph__action_note_velocity_redo);
 	UPH_REGISTER_ACTION(UPH_ACTION_MIDI_NOTES_ERASE, uph__action_notes_erase, .redo = uph__action_notes_erase_redo, .destroy = uph__action_notes_erase_destroy);
 	UPH_REGISTER_ACTION(UPH_ACTION_MIDI_PEDALS_EDIT, uph__action_pedals_edit, .redo = uph__action_pedals_edit_redo, .destroy = uph__action_pedals_edit_destroy);
+	UPH_REGISTER_ACTION(UPH_ACTION_MIDI_NOTES_RECORD, uph__action_notes_record, .redo = uph__action_notes_record_redo, .destroy = uph__action_notes_record_destroy);
 }

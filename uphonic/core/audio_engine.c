@@ -158,6 +158,14 @@ typedef struct
     Uph_Stretcher stretchers[UPH_WSOLA_MAX_STATES];
     uint64_t stretcher_clock;
     uint64_t stretcher_callback;
+    _Atomic float input_peak_left;
+    _Atomic float input_peak_right;
+
+    _Atomic bool expect_stop;
+    _Atomic bool device_lost;
+    bool device_ready;
+    bool recover_pending;
+    float recover_at;
 }
 Uph_AudioEngineState;
 
@@ -889,7 +897,7 @@ static void uph_collect_pattern_block_pedals(
 static void uph_flush_track_pedals(Uph_Track *track, const Uph_PedalFrame *frame)
 {
     Uph_Plugin *plugin = &track->instrument;
-    const bool monitors = uph_track_monitors_instrument(track);
+    const bool monitors = uph_track_monitors_instrument(track) || (uph_midi_preview_voice_monitoring() && uph_midi_preview_voice() == track);
 
     uint8_t live[UPH_MIDI_PEDAL_COUNT] = { 0 };
     for (Uph_MidiPedalType type = 0; type < UPH_MIDI_PEDAL_COUNT; type++)
@@ -1636,7 +1644,9 @@ static void uph_render_audio(double playhead_start_beat, uint32_t engine_sample_
 void uph_audio_engine_stop(void)
 {
     Uph_AudioEngineState *state = &uph__audio_engine_state;
-    ma_device_stop(&state->device);
+    atomic_store(&state->expect_stop, true);
+    if (state->device_ready)
+        ma_device_stop(&state->device);
     if (state->capture_ready)
         ma_device_stop(&state->capture_device);
 }
@@ -1647,8 +1657,10 @@ void uph_audio_engine_start(void)
     if (state->capture_ready)
     {
         state->input_primed = false;
+        atomic_store(&state->expect_stop, false);
         ma_device_start(&state->capture_device);
     }
+    atomic_store(&state->expect_stop, false);
     ma_device_start(&state->device);
 }
 
@@ -1680,6 +1692,7 @@ void uph_audio_engine_lock(void)
         if (naui_time() > deadline)
         {
             fprintf(stderr, "uph_audio_engine_lock: audio thread did not park in time, stopping device\n");
+            atomic_store(&state->expect_stop, true);
             ma_device_stop(&state->device);
             state->render_lock_stopped_device = true;
             state->render_gain = 0.0f;
@@ -1702,6 +1715,7 @@ void uph_audio_engine_unlock(void)
     if (state->render_lock_stopped_device)
     {
         state->render_lock_stopped_device = false;
+        atomic_store(&state->expect_stop, false);
         ma_device_start(&state->device);
     }
 }
@@ -1790,6 +1804,12 @@ double uph_sample_effective_time_scale(const Uph_Sample *sample, double bpm)
     if (!sample->follow_tempo || bpm <= 0.0)
         return time_scale;
     return time_scale * uph__sample_tempo_bpm(sample) / bpm;
+}
+
+uint32_t uph_sample_frame_rate(void)
+{
+    const uint32_t rate = uph__audio_engine_state.device.sampleRate;
+    return rate ? rate : uph_state.settings.audio.sample_rate;
 }
 
 double uph_sample_block_length_beats(const Uph_Sample *sample, const Uph_SampleData *data, double start_beat)
@@ -2691,6 +2711,18 @@ static void uph_audio_engine_render_callback(ma_device *device, void *output, co
         }
         input_f = routed;
         uph_voice_input_feed(routed, frame_count, engine_sample_rate);
+
+        float peak_left = 0.0f;
+        float peak_right = 0.0f;
+        for (ma_uint32 f = 0; f < frame_count; f++)
+        {
+            peak_left = fmaxf(peak_left, fabsf(routed[f * 2 + 0]));
+            peak_right = fmaxf(peak_right, fabsf(routed[f * 2 + 1]));
+        }
+        if (peak_left > atomic_load_explicit(&state->input_peak_left, memory_order_relaxed))
+            atomic_store_explicit(&state->input_peak_left, peak_left, memory_order_relaxed);
+        if (peak_right > atomic_load_explicit(&state->input_peak_right, memory_order_relaxed))
+            atomic_store_explicit(&state->input_peak_right, peak_right, memory_order_relaxed);
     }
 
     uph_midi_recorder_process(playhead_start_beat, frame_count, engine_sample_rate, bpm, is_playing);
@@ -2782,6 +2814,13 @@ static void uph_audio_engine_data_callback(ma_device *device, void *output, cons
     uph_tempo_map_audio_end();
 }
 
+static void uph_audio_engine_notification(const ma_device_notification *notification)
+{
+    Uph_AudioEngineState *state = &uph__audio_engine_state;
+    if (notification->type == ma_device_notification_type_stopped && !atomic_load(&state->expect_stop))
+        atomic_store(&state->device_lost, true);
+}
+
 static bool uph_audio_engine_find_device(const ma_device_type type, const char *name, ma_device_id *id)
 {
     Uph_AudioEngineState *state = &uph__audio_engine_state;
@@ -2825,6 +2864,7 @@ static void uph_audio_engine_init_capture_device(ma_context *context, const Uph_
     config.capture.shareMode  = settings->exclusive_mode ? ma_share_mode_exclusive : ma_share_mode_shared;
     config.sampleRate         = state->device.sampleRate;
     config.dataCallback       = uph_audio_engine_capture_callback;
+    config.notificationCallback = uph_audio_engine_notification;
     config.performanceProfile = ma_performance_profile_low_latency;
     config.periodSizeInFrames = settings->buffer_size;
 
@@ -2862,6 +2902,7 @@ static bool uph_audio_engine_init_asio_device(const Uph_AudioSettings *settings)
     config.capture.pDeviceID  = has_device_id ? &device_id : NULL;
     config.sampleRate         = settings->sample_rate;
     config.dataCallback       = uph_audio_engine_data_callback;
+    config.notificationCallback = uph_audio_engine_notification;
     config.performanceProfile = ma_performance_profile_low_latency;
     config.periodSizeInFrames = settings->buffer_size;
 
@@ -2873,6 +2914,8 @@ static bool uph_audio_engine_init_asio_device(const Uph_AudioSettings *settings)
     }
 
     state->duplex = true;
+    state->device_ready = true;
+    atomic_store(&state->expect_stop, false);
     ma_device_start(&state->device);
     return true;
 }
@@ -2896,6 +2939,7 @@ static bool uph_audio_engine_init_device(void)
     config.playback.pDeviceID = has_playback_id ? &playback_id : NULL;
     config.sampleRate         = settings.sample_rate;
     config.dataCallback       = uph_audio_engine_data_callback;
+    config.notificationCallback = uph_audio_engine_notification;
 
     config.performanceProfile  = ma_performance_profile_low_latency;
     config.playback.shareMode  = settings.exclusive_mode ? ma_share_mode_exclusive : ma_share_mode_shared;
@@ -2913,6 +2957,8 @@ static bool uph_audio_engine_init_device(void)
 
     uph_audio_engine_init_capture_device(context, &settings, has_capture_id ? &capture_id : NULL);
 
+    state->device_ready = true;
+    atomic_store(&state->expect_stop, false);
     if (state->capture_ready)
         ma_device_start(&state->capture_device);
     ma_device_start(&state->device);
@@ -2922,7 +2968,10 @@ static bool uph_audio_engine_init_device(void)
 static void uph_audio_engine_uninit_device(void)
 {
     Uph_AudioEngineState *state = &uph__audio_engine_state;
-    ma_device_uninit(&state->device);
+    atomic_store(&state->expect_stop, true);
+    if (state->device_ready)
+        ma_device_uninit(&state->device);
+    state->device_ready = false;
     state->duplex = false;
 
     if (state->capture_ready)
@@ -3022,6 +3071,13 @@ Uph_AudioDriver uph_audio_engine_active_driver(void)
     return uph__audio_engine_state.context_driver;
 }
 
+void uph_audio_engine_take_input_peak(float *left, float *right)
+{
+    Uph_AudioEngineState *state = &uph__audio_engine_state;
+    *left = atomic_exchange_explicit(&state->input_peak_left, 0.0f, memory_order_relaxed);
+    *right = atomic_exchange_explicit(&state->input_peak_right, 0.0f, memory_order_relaxed);
+}
+
 uint32_t uph_audio_engine_input_channel_count(void)
 {
     Uph_AudioEngineState *state = &uph__audio_engine_state;
@@ -3037,11 +3093,37 @@ uint32_t uph_audio_engine_input_channel_count(void)
 void uph_audio_engine_update(void)
 {
     Uph_AudioEngineState *state = &uph__audio_engine_state;
-    if (!uph_asio_consume_reset_request() || state->context_driver != UPH_AUDIO_DRIVER_ASIO)
+    if (uph_asio_consume_reset_request() && state->context_driver == UPH_AUDIO_DRIVER_ASIO)
+    {
+        uph_audio_engine_stop();
+        uph_audio_engine_recreate();
+        return;
+    }
+
+    if (state->render_lock_depth > 0)
         return;
 
+    if (atomic_exchange(&state->device_lost, false))
+        state->recover_pending = true;
+
+    if (!state->device_ready)
+        state->recover_pending = true;
+    else if (!atomic_load(&state->expect_stop) && ma_device_get_state(&state->device) == ma_device_state_stopped)
+        state->recover_pending = true;
+
+    if (!state->recover_pending || naui_time() < state->recover_at)
+        return;
+
+    naui_log(NAUI_LOG_WARNING, "Audio device lost, reconnecting");
+    uph_audio_engine_stop_all_notes();
     uph_audio_engine_stop();
-    uph_audio_engine_recreate();
+
+    state->recover_at = naui_time() + 2.0f;
+    if (uph_audio_engine_recreate())
+    {
+        state->recover_pending = false;
+        naui_log(NAUI_LOG_INFO, "Audio device reconnected");
+    }
 }
 
 bool uph_audio_engine_device_running(void)

@@ -1,9 +1,7 @@
-#pragma once
-
-#include <stdint.h>
-#include <stdbool.h>
-
 #define UPH_VOICE_MAX_CHORD_KEYS 6
+#ifndef UPH_VOICE_RETRIGGER_DB
+#define UPH_VOICE_RETRIGGER_DB	3.0f
+#endif
 
 typedef uint8_t Uph_VoiceChordMode;
 enum
@@ -12,6 +10,14 @@ enum
 	UPH_VOICE_CHORD_ROOT,
 	UPH_VOICE_CHORD_TOP,
 	UPH_VOICE_CHORD_MODE_COUNT
+};
+
+typedef uint8_t Uph_VoiceMode;
+enum
+{
+	UPH_VOICE_MODE_SINGLE,
+	UPH_VOICE_MODE_POLY,
+	UPH_VOICE_MODE_COUNT
 };
 
 typedef uint8_t Uph_VoiceChordType;
@@ -38,6 +44,8 @@ typedef struct
 	uint8_t scale_root;
 	Uph_VoiceChordMode chord_mode;
 	Uph_VoiceChordType chord_type;
+	Uph_VoiceMode mode;
+	uint8_t max_voices;
 }
 Uph_VoiceConfig;
 
@@ -47,6 +55,8 @@ typedef struct
 	uint8_t key;
 	uint8_t velocity;
 	bool note_on;
+	bool retune;
+	uint8_t from_key;
 }
 Uph_VoiceEvent;
 
@@ -127,11 +137,32 @@ typedef struct
 	double change_pos;
 
 	float env_peak;
-	float env_valley;
-	double env_valley_pos;
-	double env_valley_age_ms;
 	double since_trigger_ms;
-	bool env_dipped;
+
+	float per_db[UPH_VOICE_HISTORY];
+	float per_peak_db;
+	float dip_score[UPH_VOICE_HISTORY];
+	float lag_est;
+	uint32_t lag_jump_count;
+	uint32_t active_hops;
+	double pend_floor_pos;
+	uint32_t gap_hops;
+	double gap_start_pos;
+	double last_trigger_pos;
+	uint64_t last_trigger_hop;
+	uint64_t gap_start_hop;
+	bool dip_cand;
+	double dip_cand_pos;
+	uint64_t dip_cand_hop;
+	uint64_t dip_cand_deadline;
+	float dip_cand_ref;
+	int32_t prior_key;
+	int32_t last_key;
+	float last_pitch;
+	float prior_pitch;
+	double note_pitch_sum;
+	uint32_t note_pitch_n;
+	double last_end_pos;
 
 	bool retrig_pending;
 	double retrig_pos;
@@ -141,6 +172,12 @@ typedef struct
 	float retrig_max_db;
 
 	uint8_t active_keys[UPH_VOICE_MAX_CHORD_KEYS];
+	double note_onset_pos;
+	bool retune_open;
+	int8_t retune_dir;
+	uint32_t retune_still;
+	float retune_prev;
+	float retune_from;
 	uint32_t active_count;
 
 	bool readout_voiced;

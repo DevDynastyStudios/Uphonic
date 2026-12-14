@@ -228,6 +228,7 @@ static bool uph_io_save_settings(const Uph_Project* project, const Naui_Path sav
 	naui_json_set_int(&json, root, "last_modified", project->last_modified);
 
 	naui_json_set_string(&json, root, "projectName", project->title.data);
+	naui_json_set_string(&json, root, "export_name", project->export_name.data);
 	naui_json_set_number(&json, root, "bpm", project->bpm);
 	naui_json_set_bool(&json, root, "loop_enabled", uph_state.project.loop_enabled);
 	naui_json_set_number(&json, root, "loop_start", uph_state.project.loop_region.start);
@@ -688,11 +689,13 @@ static void uph_io_save_editor_settings_general(Naui_Json* json, Naui_JsonValue*
 	naui_json_set_string(json, object, "reopen_project", general->reopen_project.data);
 	naui_json_set_number(json, object, "ui_scale", uph_io_float_json(general->ui_scale));
 	naui_json_set_int(json, object, "autosave_timer", general->autosave_idle_timer);
+	naui_json_set_int(json, object, "autosave_force_timer", general->autosave_force_timer);
 	naui_json_set_int(json, object, "undo_history_limit", (int)general->undo_history_limit);
 	naui_json_set_bool(json, object, "confirm_on_exit", general->confirm_on_exit);
 	naui_json_set_bool(json, object, "confirm_on_delete", general->confirm_on_delete);
 	naui_json_set_bool(json, object, "copy_resources", general->copy_resources);
 	naui_json_set_bool(json, object, "animations", general->animations);
+	naui_json_set_bool(json, object, "flash_hints", general->flash_hints);
 }
 
 static void uph_io_save_editor_settings_audio(Naui_Json* json, Naui_JsonValue* object, const Uph_AudioSettings* audio)
@@ -734,6 +737,9 @@ static void uph_io_save_editor_settings_midi(Naui_Json* json, Naui_JsonValue* ob
 	naui_json_set_string(json, object, "input_device", midi->input_device.data);
 	naui_json_set_string(json, object, "output_device", midi->output_device.data);
 	naui_json_set_bool(json, object, "record_quantize", midi->record_quantize);
+	naui_json_set_bool(json, object, "sustain_extends_notes", midi->sustain_extends_notes);
+	naui_json_set_bool(json, object, "record_controller", midi->record_controller);
+	naui_json_set_bool(json, object, "record_voice", midi->record_voice);
 	naui_json_set_int(json, object, "record_quantize_grid", (int)midi->record_quantize_grid);
 	naui_json_set_int(json, object, "count_in_bars", (int)midi->count_in_bars);
 	naui_json_set_int(json, object, "grid_division", (int)midi->grid_division);
@@ -749,6 +755,8 @@ static void uph_io_save_editor_settings_midi(Naui_Json* json, Naui_JsonValue* ob
 	naui_json_set_bool(json, object, "voice_split_repeats", midi->voice_split_repeats);
 	naui_json_set_bool(json, object, "voice_chord_enabled", midi->voice_chord_enabled);
 	naui_json_set_bool(json, object, "voice_chord_top", midi->voice_chord_top);
+	naui_json_set_int(json, object, "voice_mode", midi->voice_mode);
+	naui_json_set_int(json, object, "voice_max_notes", midi->voice_max_notes);
 }
 
 static void uph_io_save_editor_settings_plugin(Naui_Json* json, Naui_JsonValue* object, const Uph_PluginSettings* plugin)
@@ -831,6 +839,8 @@ static bool uph_io_load_settings(Uph_Project* project, const Naui_Path load_path
 	const char* title = naui_json_get_string(naui_json_object_get(root, "projectName"), NULL);
 	if (title && title[0])
 		project->title = naui_string_from_cstr(title);
+
+	project->export_name = naui_string_from_cstr(naui_json_get_string(naui_json_object_get(root, "export_name"), ""));
 
 	const double bpm = naui_json_get_number(naui_json_object_get(root, "bpm"), project->bpm);
 	project->bpm = bpm > 0.0 ? (float)bpm : 120.0f;
@@ -1624,11 +1634,13 @@ static void uph_io_load_editor_settings_general(Uph_GeneralSettings* general, co
 		general->reopen_project = naui_path_from_cstr(reopen_project);
 	uph_io_read_float(object, "ui_scale", &general->ui_scale);
 	uph_io_read_int32(object, "autosave_timer", &general->autosave_idle_timer);
+	uph_io_read_int32(object, "autosave_force_timer", &general->autosave_force_timer);
 	uph_io_read_uint32(object, "undo_history_limit", &general->undo_history_limit);
 	uph_io_read_bool(object, "confirm_on_exit", &general->confirm_on_exit);
 	uph_io_read_bool(object, "confirm_on_delete", &general->confirm_on_delete);
 	uph_io_read_bool(object, "copy_resources", &general->copy_resources);
 	uph_io_read_bool(object, "animations", &general->animations);
+	uph_io_read_bool(object, "flash_hints", &general->flash_hints);
 }
 
 static void uph_io_load_editor_settings_audio(Uph_AudioSettings* audio, const Naui_JsonValue* object)
@@ -1666,6 +1678,9 @@ static void uph_io_load_editor_settings_midi(Uph_MIDISettings* midi, const Naui_
 	uph_io_read_string(object, "input_device", &midi->input_device);
 	uph_io_read_string(object, "output_device", &midi->output_device);
 	uph_io_read_bool(object, "record_quantize", &midi->record_quantize);
+	uph_io_read_bool(object, "sustain_extends_notes", &midi->sustain_extends_notes);
+	uph_io_read_bool(object, "record_controller", &midi->record_controller);
+	uph_io_read_bool(object, "record_voice", &midi->record_voice);
 	uph_io_read_uint32(object, "record_quantize_grid", &midi->record_quantize_grid);
 	uph_io_read_uint32(object, "count_in_bars", &midi->count_in_bars);
 	uph_io_read_uint32(object, "grid_division", &midi->grid_division);
@@ -1681,7 +1696,11 @@ static void uph_io_load_editor_settings_midi(Uph_MIDISettings* midi, const Naui_
 	uph_io_read_bool(object, "voice_split_repeats", &midi->voice_split_repeats);
 	uph_io_read_bool(object, "voice_chord_enabled", &midi->voice_chord_enabled);
 	uph_io_read_bool(object, "voice_chord_top", &midi->voice_chord_top);
+	uph_io_read_uint8(object, "voice_mode", &midi->voice_mode);
+	uph_io_read_uint8(object, "voice_max_notes", &midi->voice_max_notes);
 }
+
+void uph_settings_add_default_plugin_paths(Uph_PluginSettings *plugin);
 
 static void uph_io_load_editor_settings_plugin(Uph_PluginSettings* plugin, const Naui_JsonValue* object)
 {
@@ -1697,6 +1716,9 @@ static void uph_io_load_editor_settings_plugin(Uph_PluginSettings* plugin, const
 		if (text && text[0])
 			naui_list_push(plugin->plugin_paths, naui_path_from_cstr(text));
 	}
+
+	if (naui_list_len(plugin->plugin_paths) == 0)
+		uph_settings_add_default_plugin_paths(plugin);
 }
 
 static void uph_io_load_editor_settings_browser(Uph_BrowserSettings* browser, const Naui_JsonValue* object)

@@ -11,6 +11,8 @@ typedef struct
 	uint8_t velocity;
 	bool note_on;
 	bool pedal;
+	bool retune;
+	uint8_t from_key;
 }
 Uph_MidiRecordEvent;
 
@@ -29,6 +31,7 @@ typedef struct
 	double raw_start_beat;
 	double clock_offset;
 	uint8_t key;
+	bool sustained;
 }
 Uph_MidiRecordOpenNote;
 
@@ -41,6 +44,8 @@ typedef struct
 	_Atomic bool live_held_keys[128];
 	_Atomic uint8_t live_pedals[UPH_MIDI_PEDAL_COUNT];
 	double last_end_beat;
+	bool sustain_batch;
+	bool sustain_down;
 	struct
 	{
 		_Atomic bool armed;
@@ -53,6 +58,18 @@ typedef struct
 Uph_MidiRecorderState;
 
 static Uph_MidiRecorderState uph__midi_recorder_state;
+
+typedef struct
+{
+	bool active;
+	bool committing;
+	Uph_ResourceIndex pattern_index;
+	Naui_List(Uph_MidiNote) notes;
+	Naui_List(Uph_MidiPedalEvent) pedals;
+}
+Uph_MidiRecordHistory;
+
+static Uph_MidiRecordHistory uph__midi_record_history;
 
 static void uph_midi_record_ring_push(Uph_MidiRecordEvent event)
 {
@@ -71,17 +88,46 @@ bool uph_midi_recorder_pattern_armed(void)
 	return atomic_load_explicit(&uph__midi_recorder_state.pattern_take.armed, memory_order_relaxed);
 }
 
+void uph_midi_recorder_discard_take_history(void)
+{
+	Uph_MidiRecordHistory *history = &uph__midi_record_history;
+	naui_list_free(history->notes);
+	naui_list_free(history->pedals);
+	*history = (Uph_MidiRecordHistory){ 0 };
+}
+
 void uph_midi_recorder_set_pattern_armed(bool armed)
 {
+	Uph_MidiRecordHistory *history = &uph__midi_record_history;
+	const bool was_armed = uph_midi_recorder_pattern_armed();
+	if (armed && !was_armed)
+	{
+		uph_midi_recorder_discard_take_history();
+		const Uph_ResourceIndex index = uph_state.shared.selected_resource.index;
+		if (uph_state.shared.selected_resource.type == UPH_RESOURCE_PATTERN && index < (uint32_t)naui_list_len(uph_state.project.midi_patterns))
+		{
+			Uph_MidiPattern *pattern = &uph_state.project.midi_patterns[index];
+			history->active = true;
+			history->pattern_index = index;
+			history->notes = naui_list_clone(pattern->notes);
+			history->pedals = naui_list_clone(pattern->pedals);
+		}
+	}
+	else if (!armed && was_armed && history->active)
+		history->committing = true;
+
 	atomic_store_explicit(&uph__midi_recorder_state.pattern_take.armed, armed, memory_order_relaxed);
 }
 
-static bool uph_midi_record_accepts_input(void)
+static bool uph_midi_record_accepts_input(bool from_voice)
 {
+	if (!(from_voice ? uph_state.settings.midi.record_voice : uph_state.settings.midi.record_controller))
+		return false;
+
 	return uph_state.shared.song_timeline_playing || (uph_midi_recorder_pattern_armed() && uph_midi_preview_playing());
 }
 
-void uph_midi_recorder_input_at(float time, bool note_on, uint8_t key, uint8_t velocity)
+void uph_midi_recorder_input_at(float time, bool note_on, uint8_t key, uint8_t velocity, bool from_voice)
 {
 	Uph_MidiRecorderState *state = &uph__midi_recorder_state;
 	if (key > 127)
@@ -92,7 +138,7 @@ void uph_midi_recorder_input_at(float time, bool note_on, uint8_t key, uint8_t v
 
 	atomic_store_explicit(&state->live_held_keys[key], note_on, memory_order_relaxed);
 
-	if (!uph_midi_record_accepts_input())
+	if (!uph_midi_record_accepts_input(from_voice))
 		return;
 
 	uph_midi_record_ring_push((Uph_MidiRecordEvent){
@@ -105,7 +151,50 @@ void uph_midi_recorder_input_at(float time, bool note_on, uint8_t key, uint8_t v
 
 void uph_midi_recorder_input(bool note_on, uint8_t key, uint8_t velocity)
 {
-	uph_midi_recorder_input_at(naui_time(), note_on, key, velocity);
+	uph_midi_recorder_input_at(naui_time(), note_on, key, velocity, false);
+}
+
+void uph_midi_recorder_retune_at(float time, uint8_t from_key, uint8_t to_key, uint8_t velocity)
+{
+	Uph_MidiRecorderState *state = &uph__midi_recorder_state;
+	if (from_key > 127 || to_key > 127)
+		return;
+
+	atomic_store_explicit(&state->live_held_keys[from_key], false, memory_order_relaxed);
+	atomic_store_explicit(&state->live_held_keys[to_key], true, memory_order_relaxed);
+
+	if (!uph_midi_record_accepts_input(true))
+		return;
+
+	uph_midi_record_ring_push((Uph_MidiRecordEvent){
+		.time = time,
+		.key = to_key,
+		.velocity = velocity,
+		.note_on = true,
+		.retune = true,
+		.from_key = from_key
+	});
+}
+
+static void uph_midi_record_retune(uint32_t pattern_index, uint8_t from_key, uint8_t to_key)
+{
+	Uph_MidiRecorderState *state = &uph__midi_recorder_state;
+	Uph_Project *project = &uph_state.project;
+	if (pattern_index >= naui_list_len(project->midi_patterns))
+		return;
+
+	Uph_MidiPattern *pattern = &project->midi_patterns[pattern_index];
+	for (uint32_t i = 0; i < state->open_note_count; i++)
+	{
+		Uph_MidiRecordOpenNote *open = &state->open_notes[i];
+		if (open->pattern_index != pattern_index || open->key != from_key)
+			continue;
+
+		if (open->note_index < naui_list_len(pattern->notes))
+			pattern->notes[open->note_index].key_number = to_key;
+		open->key = to_key;
+		return;
+	}
 }
 
 void uph_midi_recorder_pedal_input(uint8_t cc, uint8_t value)
@@ -118,7 +207,7 @@ void uph_midi_recorder_pedal_input(uint8_t cc, uint8_t value)
 	value &= 0x7F;
 	atomic_store_explicit(&state->live_pedals[type], value, memory_order_relaxed);
 
-	if (!uph_midi_record_accepts_input())
+	if (!uph_midi_record_accepts_input(false))
 		return;
 
 	uph_midi_record_ring_push((Uph_MidiRecordEvent){
@@ -185,6 +274,56 @@ static void uph_midi_record_close_note(uint32_t open_index, double end_beat)
 
 	const double length = end_beat - open.raw_start_beat;
 	note->length_beats = length > UPH_MIDI_RECORD_MIN_NOTE_BEATS ? length : UPH_MIDI_RECORD_MIN_NOTE_BEATS;
+}
+
+static bool uph_midi_record_sustain_extends(void)
+{
+	return uph_state.settings.midi.sustain_extends_notes;
+}
+
+static void uph_midi_record_release_note(uint32_t open_index, double end_beat)
+{
+	Uph_MidiRecorderState *state = &uph__midi_recorder_state;
+	if (uph_midi_record_sustain_extends() && state->sustain_down)
+	{
+		state->open_notes[open_index].sustained = true;
+		return;
+	}
+	uph_midi_record_close_note(open_index, end_beat);
+}
+
+static void uph_midi_record_sustain_reset(void)
+{
+	Uph_MidiRecorderState *state = &uph__midi_recorder_state;
+	state->sustain_batch = uph_midi_recorder_pedal_value(UPH_MIDI_PEDAL_SUSTAIN) >= 64;
+	state->sustain_down = state->sustain_batch;
+}
+
+static void uph_midi_record_sustain_close(uint32_t pattern_index, double end_beat)
+{
+	Uph_MidiRecorderState *state = &uph__midi_recorder_state;
+	for (uint32_t i = 0; i < state->open_note_count; )
+	{
+		if (state->open_notes[i].pattern_index == pattern_index && state->open_notes[i].sustained)
+			uph_midi_record_close_note(i, end_beat);
+		else
+			i++;
+	}
+}
+
+static bool uph_midi_record_sustain_event(uint32_t pattern_index, const Uph_MidiRecordEvent *event, double end_beat)
+{
+	Uph_MidiRecorderState *state = &uph__midi_recorder_state;
+	if ((Uph_MidiPedalType)event->key != UPH_MIDI_PEDAL_SUSTAIN)
+		return false;
+
+	state->sustain_down = event->velocity >= 64;
+	if (!uph_midi_record_sustain_extends())
+		return false;
+
+	if (!state->sustain_down)
+		uph_midi_record_sustain_close(pattern_index, end_beat);
+	return true;
 }
 
 static void uph_midi_record_close_pattern_notes(uint32_t pattern_index, double end_beat)
@@ -267,7 +406,6 @@ static void uph_midi_record_pedal(Uph_MidiPattern *pattern, double local_beat, U
 
 		if (previous->value == value)
 			return;
-
 		break;
 	}
 
@@ -284,9 +422,9 @@ static void uph_midi_record_note_off(uint32_t pattern_index, const Uph_TimelineB
 	Uph_MidiRecorderState *state = &uph__midi_recorder_state;
 	for (uint32_t i = 0; i < state->open_note_count; i++)
 	{
-		if (state->open_notes[i].pattern_index == pattern_index && state->open_notes[i].key == key)
+		if (state->open_notes[i].pattern_index == pattern_index && state->open_notes[i].key == key && !state->open_notes[i].sustained)
 		{
-			uph_midi_record_close_note(i, beat - block->start_beat);
+			uph_midi_record_release_note(i, beat - block->start_beat);
 			return;
 		}
 	}
@@ -313,9 +451,10 @@ static void uph_midi_record_begin_take(Uph_Track *track, double start_beat)
 	for (Uph_MidiPedalType type = 0; type < UPH_MIDI_PEDAL_COUNT; type++)
 	{
 		const uint8_t value = uph_midi_recorder_pedal_value(type);
-		if (value > 0)
+		if (value > 0 && !(type == UPH_MIDI_PEDAL_SUSTAIN && uph_midi_record_sustain_extends()))
 			uph_midi_record_pedal(pattern, 0.0, type, value);
 	}
+	uph_midi_record_sustain_reset();
 }
 
 void uph_midi_recorder_finish_take(Uph_Track *track)
@@ -394,6 +533,7 @@ static void uph_midi_record_tracks(
 		}
 
 		Uph_MidiPattern *pattern = &project->midi_patterns[pattern_index];
+		state->sustain_down = state->sustain_batch;
 
 		for (uint32_t e = 0; e < event_count; e++)
 		{
@@ -407,8 +547,13 @@ static void uph_midi_record_tracks(
 			if (beat < block->start_beat)
 				beat = block->start_beat;
 
-			if (event->pedal)
-				uph_midi_record_pedal(pattern, beat - block->start_beat, (Uph_MidiPedalType)event->key, event->velocity);
+			if (event->retune)
+				uph_midi_record_retune(pattern_index, event->from_key, event->key);
+			else if (event->pedal)
+			{
+				if (!uph_midi_record_sustain_event(pattern_index, event, beat - block->start_beat))
+					uph_midi_record_pedal(pattern, beat - block->start_beat, (Uph_MidiPedalType)event->key, event->velocity);
+			}
 			else if (event->note_on)
 				uph_midi_record_note_on(pattern, pattern_index, block, beat, event->key, event->velocity);
 			else
@@ -448,6 +593,12 @@ void uph_midi_recorder_process(double buffer_start_beat, uint32_t frame_count, u
 	state->last_end_beat = buffer_end_beat;
 
 	uph_midi_record_tracks(uph_state.project.tracks, event_count, callback_time, buffer_start_beat, buffer_end_beat, bpm);
+
+	for (uint32_t e = 0; e < event_count; e++)
+	{
+		if (state->events[e].pedal && (Uph_MidiPedalType)state->events[e].key == UPH_MIDI_PEDAL_SUSTAIN)
+			state->sustain_batch = state->events[e].velocity >= 64;
+	}
 }
 
 #pragma region Pattern Take
@@ -527,12 +678,59 @@ static void uph_midi_record_pattern_note_off(double clock_beat, uint8_t key)
 	Uph_MidiRecorderState *state = &uph__midi_recorder_state;
 	for (uint32_t i = 0; i < state->open_note_count; i++)
 	{
-		if (state->open_notes[i].pattern_index == state->pattern_take.pattern_index && state->open_notes[i].key == key)
+		if (state->open_notes[i].pattern_index == state->pattern_take.pattern_index && state->open_notes[i].key == key && !state->open_notes[i].sustained)
 		{
-			uph_midi_record_close_note(i, clock_beat);
+			uph_midi_record_release_note(i, clock_beat);
 			return;
 		}
 	}
+}
+
+static bool uph_midi_record_lists_equal(const void *a, const void *b, size_t element_size)
+{
+	const size_t count = (size_t)naui_list_len(a);
+	return count == (size_t)naui_list_len(b) && (count == 0 || memcmp(a, b, count * element_size) == 0);
+}
+
+void uph_midi_recorder_update(void)
+{
+	Uph_MidiRecordHistory *history = &uph__midi_record_history;
+	if (!history->committing)
+		return;
+
+	Uph_Project *project = &uph_state.project;
+	Uph_ActionNotesRecord data = { 0 };
+	bool changed = false;
+
+	uph_audio_engine_lock();
+	uph_midi_record_finish_pattern_take();
+	if (history->pattern_index < (uint32_t)naui_list_len(project->midi_patterns))
+	{
+		Uph_MidiPattern *pattern = &project->midi_patterns[history->pattern_index];
+		changed = !uph_midi_record_lists_equal(pattern->notes, history->notes, sizeof(Uph_MidiNote))
+			|| !uph_midi_record_lists_equal(pattern->pedals, history->pedals, sizeof(Uph_MidiPedalEvent));
+
+		if (changed)
+		{
+			data = (Uph_ActionNotesRecord){
+				.pattern_index = history->pattern_index,
+				.old_notes = history->notes,
+				.new_notes = naui_list_clone(pattern->notes),
+				.old_pedals = history->pedals,
+				.new_pedals = naui_list_clone(pattern->pedals),
+				.applied_live = true
+			};
+		}
+	}
+	uph_audio_engine_unlock();
+
+	if (changed)
+	{
+		*history = (Uph_MidiRecordHistory){ 0 };
+		naui_action_execute_stack(UPH_ACTION_MIDI_NOTES_RECORD, data);
+	}
+	else
+		uph_midi_recorder_discard_take_history();
 }
 
 void uph_midi_recorder_process_pattern(uint32_t frame_count, uint32_t sample_rate, float bpm)
@@ -554,7 +752,6 @@ void uph_midi_recorder_process_pattern(uint32_t frame_count, uint32_t sample_rat
 	{
 		if (!uph_state.shared.song_timeline_playing)
 			uph_midi_record_ring_drain(NULL, UPH_MIDI_RECORD_RING_CAPACITY);
-			
 		return;
 	}
 
@@ -564,6 +761,7 @@ void uph_midi_recorder_process_pattern(uint32_t frame_count, uint32_t sample_rat
 		state->pattern_take.active = true;
 		state->pattern_take.pattern_index = range.pattern_index;
 		state->pattern_take.clock = 0.0;
+		uph_midi_record_sustain_reset();
 	}
 
 	Uph_MidiPattern *pattern = &project->midi_patterns[range.pattern_index];
@@ -579,8 +777,13 @@ void uph_midi_recorder_process_pattern(uint32_t frame_count, uint32_t sample_rat
 		const double local_beat = uph_midi_record_pattern_local_beat(&range, beats_ago);
 		const double clock_beat = clock - beats_ago;
 
-		if (event->pedal)
-			uph_midi_record_pedal(pattern, local_beat, (Uph_MidiPedalType)event->key, event->velocity);
+		if (event->retune)
+			uph_midi_record_retune(state->pattern_take.pattern_index, event->from_key, event->key);
+		else if (event->pedal)
+		{
+			if (!uph_midi_record_sustain_event(state->pattern_take.pattern_index, event, clock_beat))
+				uph_midi_record_pedal(pattern, local_beat, (Uph_MidiPedalType)event->key, event->velocity);
+		}
 		else if (event->note_on)
 			uph_midi_record_pattern_note_on(pattern, local_beat, clock_beat, event->key, event->velocity);
 		else

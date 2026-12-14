@@ -2,6 +2,7 @@ static void uph__project_default_shared_state()
 {
 	uph_state.shared.song_timeline_playing = false;
 	uph_midi_recorder_set_pattern_armed(false);
+	uph_midi_recorder_discard_take_history();
 	uph_state.shared.selected_resource.index = 0;
 	uph_state.shared.selected_resource.type = UPH_RESOURCE_PATTERN;
 	uph_state.shared.song_timeline_current_block_length = uph_time_signature_bar_length();
@@ -16,6 +17,7 @@ static void uph__project_adopt_folder_files(Uph_Project *project, const Naui_Pat
 static void uph__project_close(Uph_Project *project)
 {
 	uph_project_flush_pending_samples(false);
+	uph_sample_to_midi_cancel_all();
 
 	if (naui_string_is_empty(project->title))
 		return;
@@ -61,6 +63,7 @@ bool uph_project_create(Naui_String project_name)
 	uph_state.project.last_accessed = current_time;
 	uph_state.project.last_modified = current_time;
 	uph_state.project.title = project_name;
+	uph_state.project.export_name = (Naui_String){ 0 };
 	uph_state.project.folder = naui_path_normalize(project_dest);
 	uph_state.project.time_signature = (Uph_TimeSignature){ .numerator = 4, .denominator = 4 };
 	uph_state.project.loop_region = (Uph_LoopRegion){ 0 };
@@ -129,6 +132,18 @@ bool uph_project_save(Uph_Project* project, Uph_SaveType save_type)
 
 	naui_list_free(sample_candidates);
 	return saved;
+}
+
+Naui_String uph_project_export_suggestion(const Uph_Project* project, const char* extension)
+{
+	Naui_String name = naui_string_is_empty(project->export_name) ? project->title : project->export_name;
+	naui_string_append_cstr(&name, extension);
+	return name;
+}
+
+void uph_project_remember_export_name(Uph_Project* project, Naui_Path path)
+{
+	project->export_name = naui_view_to_string(naui_file_stem(&path));
 }
 
 bool uph_project_has_been_saved(const Uph_Project* project)

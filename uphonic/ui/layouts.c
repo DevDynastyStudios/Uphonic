@@ -5,6 +5,7 @@
 #define UPH_LAYOUT_EXTENSION ".json"
 #define UPH_LAYOUT_BUILTIN_PREFIX ":"
 #define UPH_LAYOUT_BUILTIN_DEFAULT "layout.default"
+#define UPH_LAYOUT_BUILTIN_MIDI "layout.midi"
 
 typedef struct
 {
@@ -86,6 +87,60 @@ static void uph_layouts_refresh(void)
 	}
 }
 
+typedef struct
+{
+	bool requested;
+	bool active;
+	uint32_t columns;
+	float ratio;
+	int32_t app_width;
+	float dpi;
+}
+Uph_LayoutFitState;
+
+static Uph_LayoutFitState uph__layout_fit_state;
+
+static void uph__layouts_fit_resource_list(uint32_t columns)
+{
+	uph__layout_fit_state = (Uph_LayoutFitState){ .requested = columns > 0, .columns = columns };
+}
+
+static uint32_t uph__layouts_builtin_columns(const char *name)
+{
+	if (!strcmp(name, UPH_LAYOUT_BUILTIN_DEFAULT))
+		return 3;
+	if (!strcmp(name, UPH_LAYOUT_BUILTIN_MIDI))
+		return 2;
+	return 0;
+}
+
+void uph_layouts_update(void)
+{
+	Uph_LayoutFitState *fit = &uph__layout_fit_state;
+	if (naui_panel_layout_pending() || (!fit->requested && !fit->active))
+		return;
+
+	const int32_t app_width = naui_app_width();
+	const float dpi = naui_app_dpi_scale();
+	if (fit->active)
+	{
+		if (fabsf(naui_panel_split_ratio(uph_state.panels.resource_list) - fit->ratio) > 1e-4f)
+		{
+			fit->active = false;
+			return;
+		}
+
+		if (app_width == fit->app_width && dpi == fit->dpi)
+			return;
+	}
+
+	fit->requested = false;
+	fit->ratio = naui_panel_fit_split_width(uph_state.panels.resource_list, uph_resource_list_width_for_columns(fit->columns), (float)app_width, 0.45f);
+	fit->active = fit->ratio >= 0.0f;
+	fit->app_width = app_width;
+	fit->dpi = dpi;
+}
+
 static bool uph_layouts_load_builtin(const char *name)
 {
 	const Naui_Path path = uph_layouts_builtin_path(name);
@@ -94,6 +149,8 @@ static bool uph_layouts_load_builtin(const char *name)
 		naui_log(NAUI_LOG_ERROR, "Failed to load built-in layout: %s", path.data);
 		return false;
 	}
+
+	uph__layouts_fit_resource_list(uph__layouts_builtin_columns(name));
 
 	char selection[UPH_LAYOUT_NAME_MAX + sizeof(UPH_LAYOUT_BUILTIN_PREFIX)];
 	snprintf(selection, sizeof(selection), "%s%s", UPH_LAYOUT_BUILTIN_PREFIX, name);
@@ -111,6 +168,7 @@ static bool uph__layouts_load(const char *name)
 	const Naui_Path path = uph_layouts_path(name);
 	if (naui_panel_layout_load(path.data))
 	{
+		uph__layout_fit_state = (Uph_LayoutFitState){ 0 };
 		uph_layouts_select(name);
 		return true;
 	}

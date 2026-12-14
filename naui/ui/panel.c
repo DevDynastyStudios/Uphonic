@@ -686,6 +686,52 @@ Naui_PanelID naui_panel_focused(void)
     return (Naui_PanelID)naui__panel_manager_state.focused_panel;
 }
 
+static Naui_PanelNode *naui_panel_horizontal_split(Naui_PanelID panel_id, bool *is_second)
+{
+    Naui_PanelNode *child = (Naui_PanelNode*)panel_id;
+    for (Naui_PanelNode *node = child ? child->parent : NULL; node; child = node, node = node->parent)
+    {
+        if (!node->children[0] || node->split_axis == NAUI_SPLIT_AXIS_VERTICAL)
+            continue;
+
+        *is_second = node->children[1] == child;
+        return node;
+    }
+    return NULL;
+}
+
+float naui_panel_fit_split_width(Naui_PanelID panel_id, float width, float total_width, float max_fraction)
+{
+    bool is_second = false;
+    Naui_PanelNode *node = naui_panel_horizontal_split(panel_id, &is_second);
+    if (!node || total_width <= 0.0f)
+        return -1.0f;
+
+    const float fraction = NAUI_CLAMP(width / total_width, 0.05f, max_fraction);
+    node->split_ratio = is_second ? 1.0f - fraction : fraction;
+    return node->split_ratio;
+}
+
+float naui_panel_split_ratio(Naui_PanelID panel_id)
+{
+    bool is_second = false;
+    const Naui_PanelNode *node = naui_panel_horizontal_split(panel_id, &is_second);
+    return node ? node->split_ratio : -1.0f;
+}
+
+bool naui_panel_layout_pending(void)
+{
+    return naui__panel_manager_state.has_pending_layout;
+}
+
+void naui_panel_focus(Naui_PanelID panel_id)
+{
+    Naui_PanelNode *node = (Naui_PanelNode*)panel_id;
+    if (!node || (node->state & NAUI_PANEL_STATE_CLOSED))
+        return;
+    naui__panel_manager_state.focused_panel = node;
+}
+
 Naui_PanelID naui_panel_current(void)
 {
     return (Naui_PanelID)naui__panel_manager_state.current_panel;

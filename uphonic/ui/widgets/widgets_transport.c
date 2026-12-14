@@ -83,6 +83,115 @@ static void uph__ui_frame_divider(float height)
     });
 }
 
+Uph_UIMenuID uph_ui_record_options_menu(const Leaf_ID id)
+{
+    Uph_MIDISettings *midi = &uph_state.settings.midi;
+    const Uph_UIMenuID menu = uph_ui_context_menu(id);
+    if (uph_ui_menu_check_item(menu, NAUI_TR("settings.midi.record_controller"), leaf_id_indexed("uph_record_menu_controller", id.value), midi->record_controller))
+        midi->record_controller = !midi->record_controller;
+    if (uph_ui_menu_check_item(menu, NAUI_TR("settings.midi.record_voice"), leaf_id_indexed("uph_record_menu_voice", id.value), midi->record_voice))
+        midi->record_voice = !midi->record_voice;
+    if (uph_ui_menu_check_item(menu, NAUI_TR("settings.midi.record_quantize"), leaf_id_indexed("uph_record_menu_quantize", id.value), midi->record_quantize))
+        midi->record_quantize = !midi->record_quantize;
+    if (uph_ui_menu_check_item(menu, NAUI_TR("settings.midi.sustain_extends_notes"), leaf_id_indexed("uph_record_menu_sustain", id.value), midi->sustain_extends_notes))
+        midi->sustain_extends_notes = !midi->sustain_extends_notes;
+    return menu;
+}
+
+bool uph_ui_toolbox_split_button(const Naui_Image *image, const char *label, float label_width, const Leaf_ID id, Naui_Color tint, bool enabled, Uph_UIMenuID menu)
+{
+    const float icon = NAUI_DPI(UPH_TOOLBOX_ICON_SIZE);
+    const float frame_height = uph__ui_toolbox_frame().y;
+    const float inner_height = frame_height - NAUI_DPI(6);
+    const float rounding = NAUI_DPI(UPH_UI_FRAME_ROUNDING);
+    const Leaf_ID arrow_id = { .value = id.value + 1 };
+    const Leaf_ID group_id = { .value = id.value + 2 };
+
+    const bool main_hovered = uph_ui_widget_hovered(id);
+    const bool arrow_hovered = uph_ui_widget_hovered(arrow_id);
+    const bool menu_open = uph_ui_menu_open(menu);
+    if (main_hovered || arrow_hovered)
+        naui_set_cursor(NAUI_CURSOR_HAND);
+
+    Leaf_Color main_background = LEAF_COLOR_TRANSPARENT;
+    if (main_hovered)
+        main_background = naui_mouse_down(NAUI_MOUSE_LEFT) ? uph_state.colors.ui_frame_pressed_bg : uph_state.colors.ui_frame_hovered_bg;
+    else if (enabled)
+        main_background = uph_state.colors.ui_frame_pressed_bg;
+
+    Leaf_Color arrow_background = LEAF_COLOR_TRANSPARENT;
+    if (menu_open)
+        arrow_background = uph_state.colors.ui_frame_pressed_bg;
+    else if (arrow_hovered)
+        arrow_background = uph_state.colors.ui_frame_hovered_bg;
+
+    Uph_UITriangleDrawData arrow_data = {
+        .color = (menu_open || arrow_hovered) ? uph_state.colors.ui_text : uph__ui_dim_text_color(),
+        .up = false
+    };
+
+    leaf({
+        .id = group_id,
+        .size = { .width = LEAF_SIZE_FIT, .height = UPH_UI_SIZE_EXACT(frame_height) },
+        .padding = { .left = NAUI_DPI(3), .right = NAUI_DPI(3) },
+        .border = uph__ui_frame_border(),
+        .color = uph_state.colors.ui_frame_bg,
+        .child_alignment = { .x = LEAF_ALIGN_X_LEFT, .y = LEAF_ALIGN_Y_CENTER },
+        .rounding = LEAF_ROUNDING_FIXED(rounding, NAUI_CORNER_ALL),
+        .child_gap = NAUI_DPI(3),
+        .direction = LEAF_DIRECTION_HORIZONTAL
+    })
+    {
+        leaf({
+            .id = id,
+            .size = { .width = LEAF_SIZE_FIXED(icon + NAUI_DPI(UPH_TOOLBOX_BUTTON_PADDING) * 2.0f), .height = LEAF_SIZE_FIXED(inner_height) },
+            .color = main_background,
+            .child_alignment = { .x = LEAF_ALIGN_X_CENTER, .y = LEAF_ALIGN_Y_CENTER },
+            .rounding = LEAF_ROUNDING_FIXED(rounding, NAUI_CORNER_ALL)
+        })
+        {
+            leaf({
+                .image = (void*)image,
+                .size = { .width = LEAF_SIZE_FIXED(icon), .height = LEAF_SIZE_FIXED(icon) },
+                .color = tint
+            });
+        }
+
+        if (label)
+        {
+            uph__ui_frame_divider(frame_height - NAUI_DPI(12));
+
+            leaf({
+                .size = { .width = label_width > 0.0f ? LEAF_SIZE_FIXED(NAUI_DPI(label_width)) : LEAF_SIZE_FIT, .height = LEAF_SIZE_FIXED(inner_height) },
+                .child_alignment = { .x = LEAF_ALIGN_X_CENTER, .y = LEAF_ALIGN_Y_CENTER },
+                .clip_children = true
+            })
+            {
+                leaf_text(label, {
+                    .color = uph_state.colors.ui_text,
+                    .font_size = LEAF_SIZE_FIXED(NAUI_DPI(UPH_TOOLBOX_FONT_SIZE))
+                });
+            }
+        }
+
+        uph__ui_frame_divider(frame_height - NAUI_DPI(12));
+
+        leaf({
+            .id = arrow_id,
+            .custom_draw = uph__ui_triangle_draw,
+            .custom_draw_data = LEAF_DATA_SLICE(arrow_data),
+            .size = { .width = LEAF_SIZE_FIXED(NAUI_DPI(16)), .height = LEAF_SIZE_FIXED(inner_height) },
+            .color = arrow_background,
+            .rounding = LEAF_ROUNDING_FIXED(rounding, NAUI_CORNER_ALL)
+        });
+    }
+
+    if (arrow_hovered && naui_mouse_pressed(NAUI_MOUSE_LEFT) && !menu_open)
+        uph_ui_open_menu_below(menu, group_id);
+
+    return main_hovered && naui_mouse_pressed(NAUI_MOUSE_LEFT);
+}
+
 bool uph_ui_bpm(float *value, const char *id, float min, float max)
 {
     const int32_t font_size = NAUI_DPI(UPH_UI_FONT_SIZE);

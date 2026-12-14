@@ -148,6 +148,25 @@ void uph_resources_set_track_color(Uph_Track *track, int32_t color_index)
 	naui_action_execute_stack(UPH_ACTION_TRACK_COLOR, color_data);
 }
 
+static bool uph__resources_track_name_used(Naui_List(Uph_Track) tracks, Naui_String name)
+{
+	for (uint32_t i = 0; i < (uint32_t)naui_list_len(tracks); i++)
+	{
+		if (naui_strings_equal(tracks[i].name, name, false) || uph__resources_track_name_used(tracks[i].subtracks, name))
+			return true;
+	}
+	return false;
+}
+
+Naui_String uph_resources_unique_track_name(void)
+{
+	const char *base = NAUI_TR("song_timeline.track.title");
+	Naui_String name = naui_string_from_cstr(base);
+	for (uint32_t n = 2; uph__resources_track_name_used(uph_state.project.tracks, name); n++)
+		name = naui_string_format("%s %u", base, n);
+	return name;
+}
+
 void uph_resources_add_track(Naui_String name, int32_t color_index)
 {
 	Uph_Track track = {
@@ -1046,6 +1065,58 @@ bool uph_resources_move_tracks(Naui_List(Uph_TrackPtr) tracks, Uph_Track *dest_g
 
 #pragma endregion
 
+static bool uph__resources_name_used(Uph_ResourceType type, Naui_String name)
+{
+	Uph_Project *project = &uph_state.project;
+	if (type == UPH_RESOURCE_PATTERN)
+	{
+		for (uint32_t i = 0; i < (uint32_t)naui_list_len(project->midi_patterns); i++)
+			if (naui_strings_equal(project->midi_patterns[i].name, name, false))
+				return true;
+	}
+	else if (type == UPH_RESOURCE_SAMPLE)
+	{
+		for (uint32_t i = 0; i < (uint32_t)naui_list_len(project->samples); i++)
+			if (naui_strings_equal(project->samples[i].name, name, false))
+				return true;
+	}
+	else if (type == UPH_RESOURCE_AUTOMATION)
+	{
+		for (uint32_t i = 0; i < (uint32_t)naui_list_len(project->automations); i++)
+			if (naui_strings_equal(project->automations[i].name, name, false))
+				return true;
+	}
+	return false;
+}
+
+Naui_String uph_resources_unique_name(Uph_ResourceType type, Naui_String name)
+{
+	if (!uph__resources_name_used(type, name))
+		return name;
+
+	uint32_t digits = name.length;
+	while (digits > 0 && name.data[digits - 1] >= '0' && name.data[digits - 1] <= '9')
+		digits--;
+
+	uint32_t n = 2;
+	Naui_String stem = name;
+	if (digits < name.length && digits > 1 && name.data[digits - 1] == ' ')
+	{
+		n = (uint32_t)strtoul(name.data + digits, NULL, 10) + 1;
+		stem.length = digits - 1;
+		stem.data[stem.length] = '\0';
+	}
+
+	Naui_String candidate = name;
+	for (; n < UINT32_MAX; n++)
+	{
+		candidate = naui_string_format("%s %u", stem.data, n);
+		if (!uph__resources_name_used(type, candidate))
+			break;
+	}
+	return candidate;
+}
+
 Uph_ResourceIndex uph_resources_add_sample_data(Uph_SampleData data, Naui_String name)
 {
 	data.ref_count = 1;
@@ -1055,7 +1126,7 @@ Uph_ResourceIndex uph_resources_add_sample_data(Uph_SampleData data, Naui_String
 		.time_scale = 1.0f,
 		.gain = 1.0f,
 		.tempo_bpm = uph_state.project.bpm > 0.0f ? uph_state.project.bpm : 120.0f,
-		.name = name
+		.name = uph_resources_unique_name(UPH_RESOURCE_SAMPLE, name)
 	};
 
 	Uph_ResourceIndex sample_index = naui_list_len(uph_state.project.samples);
@@ -1079,6 +1150,7 @@ void uph_resources_copy_sample(Uph_ResourceIndex sample_index)
 {
 	Uph_Sample sample = uph_state.project.samples[sample_index];
 	sample.visual.lifetime = 0.0f;
+	sample.name = uph_resources_unique_name(UPH_RESOURCE_SAMPLE, sample.name);
 	uph_state.project.sample_data[sample.data_index].ref_count++;
 	naui_list_push(uph_state.project.samples, sample);
 }
@@ -1086,7 +1158,7 @@ void uph_resources_copy_sample(Uph_ResourceIndex sample_index)
 void uph_resources_add_pattern(void)
 {
 	Uph_MidiPattern pattern = {
-		.name = naui_string_from_cstr(NAUI_TR("pattern.default.name"))
+		.name = uph_resources_unique_name(UPH_RESOURCE_PATTERN, naui_string_from_cstr(NAUI_TR("pattern.default.name")))
 	};
 
 	naui_list_push(uph_state.project.midi_patterns, pattern);
@@ -1096,6 +1168,7 @@ void uph_resources_copy_pattern(Uph_ResourceIndex pattern_index)
 {
 	Uph_MidiPattern pattern = uph_state.project.midi_patterns[pattern_index];
 	pattern.visual.lifetime = 0.0f;
+	pattern.name = uph_resources_unique_name(UPH_RESOURCE_PATTERN, pattern.name);
 	pattern.notes = naui_list_clone(pattern.notes);
 	pattern.pedals = naui_list_clone(pattern.pedals);
 	naui_list_push(uph_state.project.midi_patterns, pattern);
@@ -1112,7 +1185,7 @@ void uph_resources_remove_pattern(Uph_ResourceIndex pattern_index)
 void uph_resources_add_automation(void)
 {
 	Uph_Automation automation = {
-		.name = naui_string_from_cstr(NAUI_TR("automation.default.name"))
+		.name = uph_resources_unique_name(UPH_RESOURCE_AUTOMATION, naui_string_from_cstr(NAUI_TR("automation.default.name")))
 	};
 
 	const Uph_AutomationPoint point1 = (Uph_AutomationPoint){.beat = 0.0, .value = 0.5f};
@@ -1128,6 +1201,7 @@ void uph_resources_copy_automation(Uph_ResourceIndex automation_index)
 {
 	Uph_Automation automation = uph_state.project.automations[automation_index];
 	automation.visual.lifetime = 0.0f;
+	automation.name = uph_resources_unique_name(UPH_RESOURCE_AUTOMATION, automation.name);
 	automation.points = naui_list_clone(automation.points);
 	naui_list_push(uph_state.project.automations, automation);
 }

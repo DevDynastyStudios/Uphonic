@@ -159,6 +159,10 @@ NAUI_API Naui_PanelID       naui_panel_find_of_type         (const char *type_na
 
 NAUI_API void               naui_render_panels_and_viewport (void);
 NAUI_API Naui_PanelID       naui_panel_focused              (void);
+NAUI_API void               naui_panel_focus                (Naui_PanelID panel_id);
+NAUI_API float              naui_panel_fit_split_width      (Naui_PanelID panel_id, float width, float total_width, float max_fraction);
+NAUI_API float              naui_panel_split_ratio          (Naui_PanelID panel_id);
+NAUI_API bool               naui_panel_layout_pending       (void);
 NAUI_API Naui_PanelID       naui_panel_current              (void);
 NAUI_API void              *naui_panel_current_data         (void);
 

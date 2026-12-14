@@ -305,6 +305,19 @@ void uph_ui_open_context_menu(Uph_UIMenuID menu)
     data->current_context_menu_position = (Naui_Vec2){naui_mouse_x(), naui_mouse_y()};
 }
 
+bool uph_ui_menu_open(Uph_UIMenuID menu)
+{
+    return uph__ui_menu_is_open(&uph_global_widget_state, (Uph_UIMenuNode*)menu);
+}
+
+void uph_ui_open_menu_below(Uph_UIMenuID menu, const Leaf_ID anchor)
+{
+    Uph_GlobalWidgetState *data = &uph_global_widget_state;
+    uph__ui_open_menu(data, (Uph_UIMenuNode*)menu, true);
+    const Leaf_BoundingBox box = leaf_get_bounding_box(anchor);
+    data->current_context_menu_position = (Naui_Vec2){ box.x, box.y + box.height };
+}
+
 bool uph_ui_any_menu_open(void)
 {
     return uph_global_widget_state.open_menu_key != 0;

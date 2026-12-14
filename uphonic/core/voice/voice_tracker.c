@@ -1,7 +1,3 @@
-#include <math.h>
-#include <string.h>
-#include "voice_tracker.h"
-
 #define UPH_VOICE_FMIN			65.0f
 #define UPH_VOICE_FMAX			1100.0f
 #define UPH_VOICE_TARGET_RATE	16000.0f
@@ -11,16 +7,38 @@
 #define UPH_VOICE_YIN_VOICED_ACTIVE	0.35f
 #define UPH_VOICE_SWITCH_MARGIN	0.5f
 #define UPH_VOICE_CAND_SPREAD	0.9f
-#define UPH_VOICE_MIN_RETRIGGER_MS	80.0
+#define UPH_VOICE_MIN_RETRIGGER_MS	70.0
 #define UPH_VOICE_PEAK_DECAY_DB_S	12.0f
-#define UPH_VOICE_DIP_EXPIRE_MS		150.0
+#define UPH_VOICE_DIP_FLANK_HOPS	3
+#ifndef UPH_VOICE_DIP_NOISE_FACTOR
+#define UPH_VOICE_DIP_NOISE_FACTOR	1.6f
+#endif
+#define UPH_VOICE_DIP_RECOVER_DB	9.0f
+#define UPH_VOICE_DIP_CONFIRM_HOPS	15
+#define UPH_VOICE_LAG_JUMP_FRAMES	4
+#define UPH_VOICE_RETUNE_WINDOW_S	0.25
+#define UPH_VOICE_RETUNE_STILL		4
+#define UPH_VOICE_DIP_LOOKBACK		40
+#define UPH_VOICE_GAP_ENTER_DB		14.0f
+#define UPH_VOICE_GAP_EXIT_DB		8.0f
+#define UPH_VOICE_GAP_MIN_HOPS		5
+#define UPH_VOICE_PRIOR_RANGE		0.30f
+#define UPH_VOICE_PRIOR_WINDOW_S	0.35
+#define UPH_VOICE_SETTLE_RANGE		0.25f
+#ifndef UPH_VOICE_SETTLE_FRAMES
+#define UPH_VOICE_SETTLE_FRAMES		5
+#endif
+#define UPH_VOICE_SETTLE_SLOPE		0.30f
+#define UPH_VOICE_SETTLE_TIMEOUT_MS	320.0f
+#define UPH_VOICE_VIBRATO_MS		170.0f
+#define UPH_VOICE_REVERSAL_STEP		0.12f
 #define UPH_VOICE_AMBIGUOUS_MARGIN	0.50f
 #define UPH_VOICE_AMBIGUOUS_MS		200.0f
 #define UPH_VOICE_WOBBLE_RANGE		0.30f
 #define UPH_VOICE_JUMP			1.4f
 #define UPH_VOICE_FORCE_MS		320.0f
 #define UPH_VOICE_TRAIL_FRAMES		15
-#define UPH_VOICE_TRAIL_MARGIN		0.20
+#define UPH_VOICE_TRAIL_MARGIN		0.20f
 #define UPH_VOICE_PITCH_FRAMES		32
 
 void uph_voice_config_default(Uph_VoiceConfig *config)
@@ -29,13 +47,15 @@ void uph_voice_config_default(Uph_VoiceConfig *config)
 	config->stable_ms = 32.0f;
 	config->change_ms = 45.0f;
 	config->release_ms = 70.0f;
-	config->retrigger_db = 6.0f;
+	config->retrigger_db = UPH_VOICE_RETRIGGER_DB;
 	config->tuning_cents = 0.0f;
 	config->scale_snap = false;
 	config->scale_mask = 0x0FFF;
 	config->scale_root = 0;
 	config->chord_mode = UPH_VOICE_CHORD_OFF;
 	config->chord_type = UPH_VOICE_CHORD_TYPE_TRIAD;
+	config->mode = UPH_VOICE_MODE_SINGLE;
+	config->max_voices = 6;
 }
 
 static void uph__voice_design_fir(Uph_VoiceTracker *t)
@@ -95,6 +115,9 @@ void uph_voice_tracker_init(Uph_VoiceTracker *t, float sample_rate)
 	t->last_end_hop = -1;
 	t->cur_key = -1;
 	t->change_key = -1;
+	t->prior_key = -1;
+	t->last_key = -1;
+	t->last_end_pos = -1e12;
 }
 
 static bool uph__voice_in_scale(uint16_t mask, uint8_t root, int key)
@@ -238,9 +261,17 @@ static void uph__voice_note_on(
 	t->active_count = uph_voice_build_chord(cfg, key, t->active_keys);
 	t->cur_key = key;
 	t->cur_velocity = velocity;
+	t->note_onset_pos = position;
+	t->note_pitch_sum = 0.0;
+	t->note_pitch_n = 0;
+	t->retune_open = true;
+	t->retune_dir = 0;
+	t->retune_still = 0;
+	t->retune_prev = -1.0f;
+	t->retune_from = (float)key;
 	for (uint32_t i = 0; i < t->active_count; i++)
 	{
-		Uph_VoiceEvent event;
+		Uph_VoiceEvent event = { 0 };
 		event.position = position;
 		event.key = t->active_keys[i];
 		event.note_on = true;
@@ -250,11 +281,45 @@ static void uph__voice_note_on(
 	}
 }
 
+static void uph__voice_note_off(Uph_VoiceTracker *t, double position, Uph_VoiceEventFn emit, void *user);
+
+static void uph__voice_retune(Uph_VoiceTracker *t, const Uph_VoiceConfig *cfg, uint8_t key, Uph_VoiceEventFn emit, void *user)
+{
+	uint8_t keys[UPH_VOICE_MAX_CHORD_KEYS];
+	const uint32_t count = uph_voice_build_chord(cfg, key, keys);
+	if (count != t->active_count)
+	{
+		const double onset = t->note_onset_pos;
+		const uint8_t velocity = t->cur_velocity;
+		uph__voice_note_off(t, onset, emit, user);
+		uph__voice_note_on(t, cfg, key, velocity, onset, emit, user);
+		t->retune_open = false;
+		return;
+	}
+	for (uint32_t i = 0; i < count; i++)
+	{
+		Uph_VoiceEvent event = { 0 };
+		event.position = t->note_onset_pos;
+		event.key = keys[i];
+		event.from_key = t->active_keys[i];
+		event.velocity = (keys[i] == key) ? t->cur_velocity : (uint8_t)((t->cur_velocity * 9) / 10);
+		if (event.velocity < 1) event.velocity = 1;
+		event.note_on = true;
+		event.retune = true;
+		if (emit && event.from_key != event.key) emit(user, &event);
+		t->active_keys[i] = keys[i];
+	}
+	t->cur_key = key;
+	t->note_pitch_sum = 0.0;
+	t->note_pitch_n = 0;
+	t->retune_open = false;
+}
+
 static void uph__voice_note_off(Uph_VoiceTracker *t, double position, Uph_VoiceEventFn emit, void *user)
 {
 	for (uint32_t i = 0; i < t->active_count; i++)
 	{
-		Uph_VoiceEvent event;
+		Uph_VoiceEvent event = { 0 };
 		event.position = position;
 		event.key = t->active_keys[i];
 		event.velocity = 0;
@@ -364,30 +429,140 @@ static float uph__voice_median(const float *values, uint32_t count)
 	return sorted[count / 2];
 }
 
-static bool uph__voice_resolve(const float *pitches, uint32_t frames, float hop_ms, const Uph_VoiceConfig *cfg, float *centre_out)
+static uint32_t uph__voice_reversals(const float *p, uint32_t n)
+{
+	uint32_t reversals = 0;
+	int dir = 0;
+	float ext = p[0];
+	for (uint32_t i = 1; i < n; i++)
+	{
+		if (dir <= 0 && p[i] - ext > UPH_VOICE_REVERSAL_STEP) { if (dir < 0) reversals++; dir = 1; ext = p[i]; }
+		else if (dir >= 0 && ext - p[i] > UPH_VOICE_REVERSAL_STEP) { if (dir > 0) reversals++; dir = -1; ext = p[i]; }
+		else if (dir > 0 && p[i] > ext) ext = p[i];
+		else if (dir < 0 && p[i] < ext) ext = p[i];
+	}
+	return reversals;
+}
+
+static bool uph__voice_resolve(const float *pitches, uint32_t frames, float hop_ms, const Uph_VoiceConfig *cfg, int32_t prior_key, float prior_pitch, float *centre_out)
 {
 	const float elapsed_ms = (float)frames * hop_ms;
 	if (frames == 0 || elapsed_ms < cfg->stable_ms) return false;
 
 	const uint32_t stored = frames < UPH_VOICE_PITCH_FRAMES ? frames : UPH_VOICE_PITCH_FRAMES;
-	float centre = uph__voice_median(pitches, stored);
-	float lo = pitches[0], hi = pitches[0], sum = pitches[0];
+	const uint32_t tail_n = stored < 8 ? stored : 8;
+	const float *tail = pitches + (stored - tail_n);
+	float lo = pitches[0], hi = pitches[0];
 	for (uint32_t i = 1; i < stored; i++)
 	{
 		if (pitches[i] < lo) lo = pitches[i];
 		if (pitches[i] > hi) hi = pitches[i];
-		sum += pitches[i];
+	}
+	float tail_lo = tail[0], tail_hi = tail[0];
+	for (uint32_t i = 1; i < tail_n; i++)
+	{
+		if (tail[i] < tail_lo) tail_lo = tail[i];
+		if (tail[i] > tail_hi) tail_hi = tail[i];
 	}
 
 	const bool snap = cfg->scale_snap || cfg->chord_mode != UPH_VOICE_CHORD_OFF;
-	const bool wobbly = (hi - lo) > UPH_VOICE_WOBBLE_RANGE;
-	const bool unresolved = elapsed_ms < UPH_VOICE_AMBIGUOUS_MS && frames < UPH_VOICE_PITCH_FRAMES
-		&& (wobbly || uph__voice_key_margin(centre, snap, cfg->scale_mask, cfg->scale_root) < UPH_VOICE_AMBIGUOUS_MARGIN);
-	if (unresolved) return false;
+	const bool vibrato = (hi - lo) > UPH_VOICE_WOBBLE_RANGE && uph__voice_reversals(pitches, stored) >= 2;
 
-	if (elapsed_ms >= cfg->stable_ms + 40.0f) centre = sum / (float)stored;
-	*centre_out = centre;
-	return true;
+	if (vibrato)
+	{
+		if (elapsed_ms < UPH_VOICE_VIBRATO_MS && stored < UPH_VOICE_PITCH_FRAMES) return false;
+		const uint32_t n = stored < 24 ? stored : 24;
+		float sum = 0.0f;
+		for (uint32_t i = stored - n; i < stored; i++) sum += pitches[i];
+		*centre_out = sum / (float)n;
+		return true;
+	}
+
+	const float centre = uph__voice_median(tail, tail_n);
+
+	float slope = 0.0f;
+	{
+		const float mid = 0.5f * (float)(tail_n - 1);
+		float num = 0.0f, den = 0.0f, mean = 0.0f;
+		for (uint32_t i = 0; i < tail_n; i++) mean += tail[i];
+		mean /= (float)tail_n;
+		for (uint32_t i = 0; i < tail_n; i++)
+		{
+			num += ((float)i - mid) * (tail[i] - mean);
+			den += ((float)i - mid) * ((float)i - mid);
+		}
+		if (den > 0.0f) slope = num / den;
+	}
+
+	const bool settled = stored >= UPH_VOICE_SETTLE_FRAMES && (tail_hi - tail_lo) <= UPH_VOICE_SETTLE_RANGE
+		&& fabsf(slope) * (100.0f / hop_ms) <= UPH_VOICE_SETTLE_SLOPE;
+	if (settled)
+	{
+		const bool near_prior = prior_key >= 0 && fabsf(centre - prior_pitch) <= UPH_VOICE_PRIOR_RANGE;
+		const bool clear = uph__voice_key_margin(centre, snap, cfg->scale_mask, cfg->scale_root) >= UPH_VOICE_AMBIGUOUS_MARGIN;
+		if (near_prior || clear || elapsed_ms >= UPH_VOICE_AMBIGUOUS_MS)
+		{
+			*centre_out = centre;
+			return true;
+		}
+		return false;
+	}
+
+	if (elapsed_ms >= UPH_VOICE_SETTLE_TIMEOUT_MS || stored >= UPH_VOICE_PITCH_FRAMES)
+	{
+		*centre_out = centre;
+		return true;
+	}
+	return false;
+}
+
+static float uph__voice_note_pitch(const Uph_VoiceTracker *t)
+{
+	return t->note_pitch_n > 0 ? (float)(t->note_pitch_sum / (double)t->note_pitch_n) : (float)t->cur_key;
+}
+
+static uint8_t uph__voice_pick_key(float centre, int32_t prior_key, float prior_pitch, bool snap, const Uph_VoiceConfig *cfg)
+{
+	if (prior_key >= 0 && fabsf(centre - prior_pitch) <= UPH_VOICE_PRIOR_RANGE)
+	{
+		return (uint8_t)prior_key;
+	}
+	return uph_voice_snap_key(centre, snap, cfg->scale_mask, cfg->scale_root);
+}
+
+static float uph__voice_periodic_db(const Uph_VoiceTracker *t, float lag)
+{
+	uint32_t base = (uint32_t)(lag + 0.5f);
+	if (base < 2) base = 2;
+	uint32_t window = (uint32_t)(1.5f * lag);
+	if (window < 160) window = 160;
+	if (window > 320) window = 320;
+	const uint32_t reach = base + (uint32_t)ceilf(0.08f * lag) + 3;
+	if ((uint64_t)(window + reach) >= t->ring_count || window + reach >= UPH_VOICE_RING) return -100.0f;
+
+	const uint64_t newest = t->ring_count - 1;
+	const uint32_t span = window + reach;
+	float mean = 0.0f;
+	for (uint32_t j = 0; j < span; j++) mean += t->ring[(newest - j) & (UPH_VOICE_RING - 1)];
+	mean /= (float)span;
+
+	uint32_t spread = (uint32_t)ceilf(0.08f * lag);
+	if (spread < 1) spread = 1;
+	if (base - 1 < spread) spread = base - 1;
+	float best = 0.0f;
+	for (uint32_t l = base - spread; l <= base + spread; l++)
+	{
+		float acc = 0.0f;
+		for (uint32_t j = 0; j < window; j++)
+		{
+			const float x = t->ring[(newest - j) & (UPH_VOICE_RING - 1)] - mean;
+			const float y = t->ring[(newest - j - l) & (UPH_VOICE_RING - 1)] - mean;
+			acc += x * y;
+		}
+		if (acc > best) best = acc;
+	}
+	const float power = best / (float)window;
+	return 10.0f * log10f(power > 1e-10f ? power : 1e-10f);
 }
 
 static double uph__voice_find_onset(const Uph_VoiceTracker *t, uint64_t first_hop, float gate_db)
@@ -418,6 +593,180 @@ static void uph__voice_commit_pending(
 	if (end_position < onset + 1.0) end_position = onset + 1.0;
 
 	uph__voice_note_on(t, cfg, key, uph__voice_velocity(t->cand_max_db, cfg->gate_db), onset, emit, user);
+	t->last_key = key;
+	t->last_pitch = centre;
+	t->last_end_pos = end_position;
+	uph__voice_note_off(t, end_position, emit, user);
+}
+
+static void uph__voice_finish_retrigger(Uph_VoiceTracker *t, const Uph_VoiceConfig *cfg, Uph_VoiceEventFn emit, void *user)
+{
+	const bool snap = cfg->scale_snap || cfg->chord_mode != UPH_VOICE_CHORD_OFF;
+	uint8_t key = (uint8_t)(t->prior_key >= 0 ? t->prior_key : t->cur_key);
+	if (t->retrig_frames >= UPH_VOICE_SETTLE_FRAMES)
+	{
+		const uint32_t stored = t->retrig_frames < UPH_VOICE_PITCH_FRAMES ? t->retrig_frames : UPH_VOICE_PITCH_FRAMES;
+		const uint32_t tail_n = stored < 8 ? stored : 8;
+		key = uph__voice_pick_key(uph__voice_median(t->retrig_pitch + (stored - tail_n), tail_n), t->prior_key, t->prior_pitch, snap, cfg);
+	}
+	const uint8_t velocity = uph__voice_velocity(t->retrig_max_db, cfg->gate_db);
+	uph__voice_note_off(t, t->retrig_pos, emit, user);
+	uph__voice_note_on(t, cfg, key, velocity, t->retrig_pos, emit, user);
+	t->retrig_pending = false;
+}
+
+static bool uph__voice_detect_resing(
+	Uph_VoiceTracker *t, const Uph_VoiceConfig *cfg, uint64_t h, float hop_ms, double hop_len, double end_pos,
+	bool voiced, float pitch)
+{
+	if (voiced)
+	{
+		const float freq = 440.0f * exp2f((pitch - cfg->tuning_cents * 0.01f - 69.0f) / 12.0f);
+		const float lag = t->analysis_rate / freq;
+		const float ratio = t->lag_est > 0.0f ? lag / t->lag_est : 1.0f;
+		if (t->lag_est <= 0.0f)
+		{
+			t->lag_est = lag;
+			t->lag_jump_count = 0;
+		}
+		else if (ratio > 0.89f && ratio < 1.12f)
+		{
+			t->lag_est = 0.7f * t->lag_est + 0.3f * lag;
+			t->lag_jump_count = 0;
+		}
+		else if (++t->lag_jump_count >= UPH_VOICE_LAG_JUMP_FRAMES)
+		{
+			t->lag_est = lag;
+			t->lag_jump_count = 0;
+		}
+	}
+	const float per = (t->lag_est > 0.0f) ? uph__voice_periodic_db(t, t->lag_est) : -100.0f;
+	t->per_db[h % UPH_VOICE_HISTORY] = per;
+	t->active_hops++;
+
+	if (cfg->retrigger_db <= 0.0f)
+	{
+		return false;
+	}
+
+	const uint32_t K = UPH_VOICE_DIP_FLANK_HOPS;
+	bool trigger = false;
+	double trigger_pos = 0.0;
+	uint64_t trigger_hop = h;
+
+	if (per > t->per_peak_db) t->per_peak_db = per;
+	else t->per_peak_db -= UPH_VOICE_PEAK_DECAY_DB_S * hop_ms * 0.001f;
+
+	if (t->active_hops >= 2 * K + 1)
+	{
+		const float lm = t->per_db[(h - 2 * K) % UPH_VOICE_HISTORY];
+		const float lp = per;
+		uint64_t c = h - 1;
+		float l0 = t->per_db[c % UPH_VOICE_HISTORY];
+		for (uint64_t k = h - 2 * K + 1; k < h; k++)
+		{
+			if (t->per_db[k % UPH_VOICE_HISTORY] < l0) { l0 = t->per_db[k % UPH_VOICE_HISTORY]; c = k; }
+		}
+		const float depth = fmaxf(0.0f, (lm < lp ? lm : lp) - l0);
+
+		float recent = 0.0f;
+		const uint32_t lookback = t->active_hops < UPH_VOICE_DIP_LOOKBACK ? t->active_hops : UPH_VOICE_DIP_LOOKBACK;
+		for (uint32_t k = 2 * K + 1; k < lookback; k++)
+		{
+			const float v = t->dip_score[(h - k) % UPH_VOICE_HISTORY];
+			if (v > recent) recent = v;
+		}
+		t->dip_score[h % UPH_VOICE_HISTORY] = depth;
+
+		if (depth >= fmaxf(cfg->retrigger_db, UPH_VOICE_DIP_NOISE_FACTOR * recent))
+		{
+			if (!t->dip_cand)
+			{
+				t->dip_cand = true;
+				t->dip_cand_pos = t->hop_end[c % UPH_VOICE_HISTORY] - hop_len * 0.5;
+				t->dip_cand_hop = c;
+				t->dip_cand_ref = lm;
+				t->dip_cand_deadline = h + UPH_VOICE_DIP_CONFIRM_HOPS;
+			}
+			for (uint32_t k = 0; k <= 2 * K; k++) t->dip_score[(h - k) % UPH_VOICE_HISTORY] = 0.0f;
+		}
+	}
+	else
+	{
+		t->dip_score[h % UPH_VOICE_HISTORY] = 0.0f;
+	}
+
+	if (t->dip_cand)
+	{
+		if (per >= t->dip_cand_ref - UPH_VOICE_DIP_RECOVER_DB)
+		{
+			trigger = true;
+			trigger_pos = t->dip_cand_pos;
+			trigger_hop = t->dip_cand_hop;
+			t->dip_cand = false;
+		}
+		else if (h >= t->dip_cand_deadline)
+		{
+			t->dip_cand = false;
+		}
+	}
+
+	if (per < t->per_peak_db - UPH_VOICE_GAP_ENTER_DB)
+	{
+		if (t->gap_hops++ == 0) { t->gap_start_pos = end_pos - hop_len; t->gap_start_hop = h; }
+	}
+	else if (t->gap_hops > 0)
+	{
+		if (t->gap_hops >= UPH_VOICE_GAP_MIN_HOPS && per > t->per_peak_db - UPH_VOICE_GAP_EXIT_DB && !trigger)
+		{
+			trigger = true;
+			trigger_pos = t->gap_start_pos;
+			trigger_hop = t->gap_start_hop;
+		}
+		t->gap_hops = 0;
+	}
+
+	if (trigger && trigger_pos - t->last_trigger_pos >= UPH_VOICE_MIN_RETRIGGER_MS * 0.001 * (double)t->sample_rate)
+	{
+		t->last_trigger_pos = trigger_pos;
+		t->last_trigger_hop = trigger_hop;
+		t->per_peak_db = per;
+		t->gap_hops = 0;
+		return true;
+	}
+	return false;
+}
+
+static void uph__voice_commit_pending_at(Uph_VoiceTracker *t, const Uph_VoiceConfig *cfg, float hop_ms, double end_position, int32_t prior_key, float prior_pitch, Uph_VoiceEventFn emit, void *user)
+{
+	const bool snap = cfg->scale_snap || cfg->chord_mode != UPH_VOICE_CHORD_OFF;
+	float centre;
+	if ((float)t->cand_frames * hop_ms >= cfg->stable_ms)
+	{
+		const uint32_t stored = t->cand_frames < UPH_VOICE_PITCH_FRAMES ? t->cand_frames : UPH_VOICE_PITCH_FRAMES;
+		centre = uph__voice_median(t->cand_pitch, stored);
+	}
+	else if ((float)t->recent_count * hop_ms >= cfg->stable_ms)
+	{
+		float sum = 0.0f;
+		for (uint32_t i = 0; i < t->recent_count; i++) sum += t->recent[i];
+		centre = sum / (float)t->recent_count;
+	}
+	else
+	{
+		return;
+	}
+
+	const uint8_t key = uph__voice_pick_key(centre, prior_key, prior_pitch, snap, cfg);
+	double onset = uph__voice_find_onset(t, t->pend_first_hop, cfg->gate_db);
+	if (onset < t->pend_floor_pos) onset = t->pend_floor_pos;
+	if (onset < 0.0) onset = 0.0;
+	if (end_position < onset + 1.0) end_position = onset + 1.0;
+
+	uph__voice_note_on(t, cfg, key, uph__voice_velocity(t->cand_max_db, cfg->gate_db), onset, emit, user);
+	t->last_key = key;
+	t->last_pitch = centre;
+	t->last_end_pos = end_position;
 	uph__voice_note_off(t, end_position, emit, user);
 }
 
@@ -492,6 +841,8 @@ static void uph__voice_analyze_hop(Uph_VoiceTracker *t, const Uph_VoiceConfig *c
 	}
 	t->readout_voiced = voiced;
 
+	const bool resing = t->state != UPH_VOICE_STATE_IDLE && uph__voice_detect_resing(t, cfg, h, hop_ms, hop_len, end_pos, voiced, pitch);
+
 	const double frame_center = end_pos - 0.5 * (double)(UPH_VOICE_WINDOW + t->tau_max) * (double)t->decim;
 
 	switch (t->state)
@@ -512,12 +863,43 @@ static void uph__voice_analyze_hop(Uph_VoiceTracker *t, const Uph_VoiceConfig *c
 				t->recent_count = 1;
 				t->recent_pos = 1;
 				t->state = UPH_VOICE_STATE_PENDING;
+				t->pend_floor_pos = 0.0;
+				t->active_hops = 0;
+				t->gap_hops = 0;
+				t->per_peak_db = -100.0f;
+				t->lag_est = t->analysis_rate / (440.0f * exp2f((pitch - cfg->tuning_cents * 0.01f - 69.0f) / 12.0f));
+				t->lag_jump_count = 0;
+				t->dip_cand = false;
+				t->last_trigger_pos = (double)t->input_count;
 			}
 			break;
 		}
 
 		case UPH_VOICE_STATE_PENDING:
 		{
+			if (resing)
+			{
+				int32_t pending_prior = -1;
+				if (t->last_key >= 0 && t->pend_first_hop > 0
+					&& uph__voice_find_onset(t, t->pend_first_hop, cfg->gate_db) - t->last_end_pos < UPH_VOICE_PRIOR_WINDOW_S * (double)t->sample_rate)
+				{
+					pending_prior = t->last_key;
+				}
+				uph__voice_commit_pending_at(t, cfg, hop_ms, t->last_trigger_pos, pending_prior, t->last_pitch, emit, user);
+				t->pend_floor_pos = t->last_trigger_pos;
+				t->last_end_hop = (int64_t)t->last_trigger_hop;
+				t->cand_frames = 0;
+				t->cand_sum = 0.0f;
+				t->cand_miss = 0;
+				t->cand_max_db = db;
+				t->cand_first_hop = h;
+				t->pend_first_hop = t->last_trigger_hop + 1;
+				t->pend_ms = 0.0f;
+				t->recent_count = 0;
+				t->recent_pos = 0;
+				break;
+			}
+
 			if (!voiced)
 			{
 				if (++t->cand_miss > 1)
@@ -530,6 +912,23 @@ static void uph__voice_analyze_hop(Uph_VoiceTracker *t, const Uph_VoiceConfig *c
 			}
 			if (!clean)
 			{
+				break;
+			}
+			if (end_pos - (double)(UPH_VOICE_WINDOW + t->tau_max) * (double)t->decim < t->pend_floor_pos)
+			{
+				break;
+			}
+			if (t->cand_frames == 0)
+			{
+				t->cand_frames = 1;
+				t->cand_sum = pitch;
+				t->cand_pitch[0] = pitch;
+				t->cand_first_hop = h;
+				t->recent[0] = pitch;
+				t->recent_count = 1;
+				t->recent_pos = 1;
+				t->pend_ms = hop_ms;
+				if (db > t->cand_max_db) t->cand_max_db = db;
 				break;
 			}
 
@@ -564,6 +963,14 @@ static void uph__voice_analyze_hop(Uph_VoiceTracker *t, const Uph_VoiceConfig *c
 			uint64_t first_hop = t->cand_first_hop;
 			bool decide = false;
 
+			int32_t prior_key = -1;
+			if (t->last_key >= 0)
+			{
+				double onset_estimate = uph__voice_find_onset(t, t->cand_first_hop, cfg->gate_db);
+				if (onset_estimate < t->pend_floor_pos) onset_estimate = t->pend_floor_pos;
+				if (onset_estimate - t->last_end_pos < UPH_VOICE_PRIOR_WINDOW_S * (double)t->sample_rate) prior_key = t->last_key;
+			}
+
 			if (forced)
 			{
 				float sum = 0.0f;
@@ -572,15 +979,16 @@ static void uph__voice_analyze_hop(Uph_VoiceTracker *t, const Uph_VoiceConfig *c
 				first_hop = t->pend_first_hop;
 				decide = true;
 			}
-			else if (uph__voice_resolve(t->cand_pitch, t->cand_frames, hop_ms, cfg, &centre))
+			else if (uph__voice_resolve(t->cand_pitch, t->cand_frames, hop_ms, cfg, prior_key, t->last_pitch, &centre))
 			{
 				decide = true;
 			}
 
 			if (decide)
 			{
-				const uint8_t key = uph_voice_snap_key(centre, snap_now, cfg->scale_mask, cfg->scale_root);
+				const uint8_t key = uph__voice_pick_key(centre, prior_key, t->last_pitch, snap_now, cfg);
 				double onset = uph__voice_find_onset(t, first_hop, cfg->gate_db);
+				if (onset < t->pend_floor_pos) onset = t->pend_floor_pos;
 				if (onset < 0.0) onset = 0.0;
 
 				uph__voice_note_on(t, cfg, key, uph__voice_velocity(t->cand_max_db, cfg->gate_db), onset, emit, user);
@@ -591,11 +999,10 @@ static void uph__voice_analyze_hop(Uph_VoiceTracker *t, const Uph_VoiceConfig *c
 				t->trail_count = 0;
 				t->trail_pos = 0;
 				t->env_peak = t->cand_max_db;
-				t->env_valley = db;
-				t->env_dipped = false;
-				t->env_valley_age_ms = 0.0;
 				t->since_trigger_ms = 0.0;
 				t->retrig_pending = false;
+				t->prior_key = -1;
+				if (t->last_trigger_pos < onset) t->last_trigger_pos = onset;
 			}
 			break;
 		}
@@ -604,49 +1011,24 @@ static void uph__voice_analyze_hop(Uph_VoiceTracker *t, const Uph_VoiceConfig *c
 		{
 			t->since_trigger_ms += hop_ms;
 
-			if (cfg->retrigger_db > 0.0f)
-			{
-				t->env_peak -= UPH_VOICE_PEAK_DECAY_DB_S * hop_ms * 0.001f;
-				if (db >= t->env_peak)
-				{
-					t->env_peak = db;
-					t->env_valley = db;
-					t->env_dipped = false;
-				}
-				else
-				{
-					if (db < t->env_valley)
-					{
-						t->env_valley = db;
-						t->env_valley_pos = end_pos - hop_len * 0.5;
-						t->env_valley_age_ms = 0.0;
-					}
-					else
-					{
-						t->env_valley_age_ms += hop_ms;
-					}
-					if (t->env_peak - t->env_valley >= cfg->retrigger_db) t->env_dipped = true;
-					if (t->env_dipped && t->env_valley_age_ms > UPH_VOICE_DIP_EXPIRE_MS)
-					{
-						t->env_dipped = false;
-						t->env_peak = db;
-						t->env_valley = db;
-					}
-				}
+			t->env_peak -= UPH_VOICE_PEAK_DECAY_DB_S * hop_ms * 0.001f;
+			if (db > t->env_peak) t->env_peak = db;
 
-				if (t->env_dipped && voiced && !t->retrig_pending
-					&& db >= t->env_valley + cfg->retrigger_db * 0.6f
-					&& t->since_trigger_ms >= UPH_VOICE_MIN_RETRIGGER_MS)
-				{
-					t->retrig_pending = true;
-					t->retrig_pos = t->env_valley_pos;
-					t->retrig_frames = 0;
-					t->retrig_sum = 0.0f;
-					t->retrig_max_db = db;
-					t->env_peak = db;
-					t->env_valley = db;
-					t->env_dipped = false;
-				}
+			double resing_pos = 0.0;
+			uint64_t resing_hop = 0;
+			if (resing)
+			{
+				resing_pos = t->last_trigger_pos;
+				resing_hop = t->last_trigger_hop;
+				(void)resing_hop;
+				if (t->retrig_pending) uph__voice_finish_retrigger(t, cfg, emit, user);
+				t->retrig_pending = true;
+				t->retrig_pos = resing_pos;
+				t->retrig_frames = 0;
+				t->retrig_sum = 0.0f;
+				t->retrig_max_db = db;
+				t->prior_key = t->cur_key;
+				t->prior_pitch = uph__voice_note_pitch(t);
 			}
 
 			if (voiced)
@@ -670,9 +1052,9 @@ static void uph__voice_analyze_hop(Uph_VoiceTracker *t, const Uph_VoiceConfig *c
 						if (db > t->retrig_max_db) t->retrig_max_db = db;
 
 						float retrig_centre = 0.0f;
-						if (uph__voice_resolve(t->retrig_pitch, t->retrig_frames, hop_ms, cfg, &retrig_centre))
+						if (uph__voice_resolve(t->retrig_pitch, t->retrig_frames, hop_ms, cfg, t->prior_key, t->prior_pitch, &retrig_centre))
 						{
-							const uint8_t key = uph_voice_snap_key(retrig_centre, snap, cfg->scale_mask, cfg->scale_root);
+							const uint8_t key = uph__voice_pick_key(retrig_centre, t->prior_key, t->prior_pitch, snap, cfg);
 							const uint8_t velocity = uph__voice_velocity(t->retrig_max_db, cfg->gate_db);
 							uph__voice_note_off(t, t->retrig_pos, emit, user);
 							uph__voice_note_on(t, cfg, key, velocity, t->retrig_pos, emit, user);
@@ -684,6 +1066,35 @@ static void uph__voice_analyze_hop(Uph_VoiceTracker *t, const Uph_VoiceConfig *c
 						}
 					}
 					break;
+				}
+
+				t->note_pitch_sum += pitch;
+				t->note_pitch_n++;
+
+				if (t->retune_open)
+				{
+					if (end_pos - t->note_onset_pos > UPH_VOICE_RETUNE_WINDOW_S * (double)t->sample_rate)
+					{
+						t->retune_open = false;
+					}
+					else
+					{
+						if (t->retune_prev >= 0.0f && fabsf(pitch - t->retune_prev) < 0.03f)
+						{
+							if (++t->retune_still >= UPH_VOICE_RETUNE_STILL) t->retune_open = false;
+						}
+						else
+						{
+							t->retune_still = 0;
+						}
+						if (fabsf(pitch - t->retune_from) > 0.15f)
+						{
+							const int8_t dir = pitch > t->retune_from ? 1 : -1;
+							if (t->retune_dir == 0) t->retune_dir = dir;
+							else if (dir != t->retune_dir) t->retune_open = false;
+						}
+						t->retune_prev = pitch;
+					}
 				}
 
 				const uint8_t new_key = uph_voice_snap_key(pitch, snap, cfg->scale_mask, cfg->scale_root);
@@ -713,7 +1124,17 @@ static void uph__voice_analyze_hop(Uph_VoiceTracker *t, const Uph_VoiceConfig *c
 						t->change_pos = frame_center;
 					}
 
-					if ((float)t->change_frames * hop_ms >= cfg->change_ms && trail_agrees)
+					const int32_t step = (int32_t)new_key - t->cur_key;
+					const bool slide = t->retune_open && t->retune_dir != 0 && abs(step) <= 2 && (step > 0) == (t->retune_dir > 0);
+					if (slide && (float)t->change_frames * hop_ms >= cfg->change_ms)
+					{
+						uph__voice_retune(t, cfg, new_key, emit, user);
+						t->trail_count = 0;
+						t->trail_pos = 0;
+						t->change_key = -1;
+						t->change_frames = 0;
+					}
+					else if ((float)t->change_frames * hop_ms >= cfg->change_ms && trail_agrees)
 					{
 						t->trail_count = 0;
 						t->trail_pos = 0;
@@ -738,6 +1159,10 @@ static void uph__voice_analyze_hop(Uph_VoiceTracker *t, const Uph_VoiceConfig *c
 				t->unvoiced_ms += hop_ms;
 				if (t->unvoiced_ms >= cfg->release_ms)
 				{
+					if (t->retrig_pending && t->last_voiced_end > t->retrig_pos) uph__voice_finish_retrigger(t, cfg, emit, user);
+					t->last_key = t->cur_key;
+					t->last_pitch = uph__voice_note_pitch(t);
+					t->last_end_pos = t->last_voiced_end;
 					uph__voice_note_off(t, t->last_voiced_end, emit, user);
 					t->retrig_pending = false;
 					t->state = UPH_VOICE_STATE_IDLE;

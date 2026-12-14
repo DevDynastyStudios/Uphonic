@@ -26,6 +26,7 @@ typedef struct Uph_GeneralSettings
 	bool confirm_on_delete;
 	bool copy_resources;
 	bool animations;
+	bool flash_hints;
 }
 Uph_GeneralSettings;
 
@@ -79,10 +80,15 @@ typedef struct Uph_MIDISettings
 	bool midi_thru_enabled;
 	bool record_over_dub;
 	bool record_quantize;
+	bool sustain_extends_notes;
+	bool record_controller;
+	bool record_voice;
 
 	float voice_gate_db;
 	int32_t voice_latency_ms;
 	uint8_t voice_chord_type;
+	uint8_t voice_mode;
+	uint8_t voice_max_notes;
 	bool voice_scale_snap;
 	bool voice_split_repeats;
 	bool voice_chord_enabled;
@@ -482,6 +488,7 @@ Uph_Automation;
 typedef struct
 {
 	Naui_String title;
+	Naui_String export_name;
 	Naui_Path folder;
 	Uph_Version project_version;
 	Uph_TimeSignature time_signature;

@@ -68,6 +68,64 @@ static Uph_Track *uph__midi_preview_first_candidate(Naui_List(Uph_Track) tracks)
 	return NULL;
 }
 
+static void uph__midi_preview_collect_without_instrument(Naui_List(Uph_Track) tracks, Leaf_ID *ids, uint32_t *count, uint32_t capacity)
+{
+	for (uint32_t i = 0; i < (uint32_t)naui_list_len(tracks) && *count < capacity; i++)
+	{
+		const Uph_Track *track = &tracks[i];
+		const bool folder = uph_track_is_folder(track);
+		if (!folder && (track->type == UPH_RESOURCE_NONE || track->type == UPH_RESOURCE_PATTERN) && !track->instrument.loaded)
+			ids[(*count)++] = leaf_id_indexed("uph_song_timeline_instrument", (uint64_t)track);
+
+		if (folder && (track->state & UPH_TRACK_TIMELINE_COLLAPSED))
+			continue;
+
+		uph__midi_preview_collect_without_instrument(track->subtracks, ids, count, capacity);
+	}
+}
+
+static bool uph__midi_preview_has_sample_track(Naui_List(Uph_Track) tracks)
+{
+	for (uint32_t i = 0; i < (uint32_t)naui_list_len(tracks); i++)
+	{
+		if (tracks[i].type == UPH_RESOURCE_SAMPLE || uph__midi_preview_has_sample_track(tracks[i].subtracks))
+			return true;
+	}
+
+	return false;
+}
+
+static void uph__midi_preview_flash_missing(bool needs_voice)
+{
+	const bool has_candidate = uph__midi_preview_first_candidate(uph_state.project.tracks) != NULL;
+	if (needs_voice && has_candidate)
+	{
+		uph_ui_flash(leaf_id("uph_midi_editor_voice"));
+		return;
+	}
+
+	Leaf_ID ids[64];
+	uint32_t count = 0;
+	uph__midi_preview_collect_without_instrument(uph_state.project.tracks, ids, &count, 64);
+	if (count > 0)
+		uph_ui_flash_many(ids, count);
+	else if (!has_candidate && (needs_voice || !uph__midi_preview_has_sample_track(uph_state.project.tracks)))
+		uph_ui_flash(leaf_id("uph_song_timeline_plus"));
+}
+
+void uph_midi_preview_flash_missing_instrument(void)
+{
+	uph__midi_preview_flash_missing(false);
+}
+
+void uph_midi_preview_flash_missing_voice(void)
+{
+	if (uph__midi_preview_state.voice)
+		return;
+
+	uph__midi_preview_flash_missing(true);
+}
+
 void uph_midi_preview_set_voice(Uph_Track *track)
 {
 	Uph_MidiPreviewState *state = &uph__midi_preview_state;

@@ -1,9 +1,13 @@
+
 typedef struct
 {
 	bool receiving;
 	bool voiced;
 	float midi;
 	float level_db;
+	bool poly;
+	uint8_t key_count;
+	uint8_t keys[8];
 }
 Uph_VoiceReadout;
 

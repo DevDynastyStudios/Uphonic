@@ -62,6 +62,13 @@ void uph_sample_convert_block_offsets(
 	const Uph_Sample *before
 );
 
+uint32_t uph_sample_frame_rate(void);
+
+void uph_audio_engine_take_input_peak(
+	float *left,
+	float *right
+);
+
 double uph_sample_block_length_beats(
 	const Uph_Sample *sample,
 	const Uph_SampleData *data,

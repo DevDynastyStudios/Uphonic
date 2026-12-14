@@ -1,0 +1,2 @@
+#define STRING_MAX_POINTS 1280
+#define STRING_MAX_TAPS 16

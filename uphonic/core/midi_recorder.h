@@ -31,6 +31,10 @@ void uph_midi_recorder_set_pattern_armed(
 	bool armed
 );
 
+void uph_midi_recorder_update(void);
+
+void uph_midi_recorder_discard_take_history(void);
+
 void uph_midi_recorder_finish_take(
 	Uph_Track *track
 );

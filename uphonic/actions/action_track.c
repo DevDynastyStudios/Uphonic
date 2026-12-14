@@ -302,7 +302,7 @@ bool uph__action_track_create_execute(void* userdata)
 	Uph_ActionTrackCreate* data = userdata;
 	const Uph_ActionTrackPointers before = uph_action_track_pointers_capture();
 
-	uph_resources_add_track(naui_string_from_cstr(NAUI_TR("song_timeline.track.title")), uph_resources_random_track_color_index());
+	uph_resources_add_track(uph_resources_unique_track_name(), uph_resources_random_track_color_index());
 	data->resource_index = (uint32_t)naui_list_len(uph_state.project.tracks) - 1;
 	data->resource_exists = true;
 

@@ -83,6 +83,7 @@
 #define PRESET_VALUE_TOLERANCE 0.000001
 #define STEPPER_ARROW_WIDTH 12
 #define PCM_TRACE_MAX_STRIDE_SAMPLES 32
+#define GRAPH_MAX_COLUMNS 512
 #define GAIN_CELL_WIDTH 44
 
 
@@ -402,6 +403,12 @@ static void uct__draw_sample_trace(const GuiPen* pen, int x, int width, int midd
 	if(sample == NULL || sample->length == 0)
 		return;
 
+	if(width > GRAPH_MAX_COLUMNS)
+		width = GRAPH_MAX_COLUMNS;
+
+	int tops[GRAPH_MAX_COLUMNS];
+	int bottoms[GRAPH_MAX_COLUMNS];
+
 	for(int column = 0; column < width; column++)
 	{
 		const uint32_t start = (uint32_t)((uint64_t)column * sample->length / width);
@@ -423,10 +430,11 @@ static void uct__draw_sample_trace(const GuiPen* pen, int x, int width, int midd
 			high = fmaxf(high, sample->data[i]);
 		}
 
-		const int top = middle_y - (int)(high * amplitude);
-		const int bottom = middle_y - (int)(low * amplitude);
-		gui_draw_vline(pen, x + column, top, bottom - top + 1, color);
+		tops[column] = middle_y - (int)(high * amplitude);
+		bottoms[column] = middle_y - (int)(low * amplitude);
 	}
+
+	gui_draw_column_spans(pen, x, tops, bottoms, width, color);
 }
 
 static void uct__draw_osc_preview(const GuiView* view, const GuiWidget* widget, const GuiPen* pen)
@@ -449,21 +457,23 @@ static void uct__draw_osc_preview(const GuiView* view, const GuiWidget* widget, 
 		return;
 	}
 
+	const int columns = inner_width < GRAPH_MAX_COLUMNS ? inner_width : GRAPH_MAX_COLUMNS;
+	int lows[GRAPH_MAX_COLUMNS];
+	int highs[GRAPH_MAX_COLUMNS];
 	int previous_y = middle_y;
 
-	for(int column = 0; column < inner_width; column++)
+	for(int column = 0; column < columns; column++)
 	{
 		const double phase = fmod((double)column * periods / inner_width, 1.0);
 		const double value = uct__oscillator_preview_value(waveform, phase, shape, column / 2);
 		const int y = middle_y - (int)(value * amplitude);
-
-		if(column > 0)
-			gui_draw_vline(pen, inner_x + column, y < previous_y ? y : previous_y, abs(y - previous_y) + 1, widget->color);
-		else
-			gui_draw_pixel(pen, inner_x, y, widget->color);
-
+		const int from = column > 0 ? previous_y : y;
+		lows[column] = y < from ? y : from;
+		highs[column] = y < from ? from : y;
 		previous_y = y;
 	}
+
+	gui_draw_column_spans(pen, inner_x, lows, highs, columns, widget->color);
 }
 
 static void uct__draw_pcm_display(const GuiView* view, const GuiWidget* widget, const GuiPen* pen)
@@ -532,7 +542,11 @@ static void uct__draw_envelope_graph(const GuiView* view, const GuiWidget* widge
 	const double times[5] = { 0.0, attack, attack + decay, attack + decay + hold, total };
 	const double levels[5] = { 0.0, 1.0, sustain, sustain, 0.0 };
 
-	for(int column = 0; column < graph_width; column++)
+	const int columns = graph_width < GRAPH_MAX_COLUMNS ? graph_width : GRAPH_MAX_COLUMNS;
+	int tops[GRAPH_MAX_COLUMNS];
+	int highest = bottom;
+
+	for(int column = 0; column < columns; column++)
 	{
 		const double time = total * column / (graph_width - 1);
 		double level = 0.0;
@@ -548,14 +562,38 @@ static void uct__draw_envelope_graph(const GuiView* view, const GuiWidget* widge
 			break;
 		}
 
-		const int top = bottom - (int)(level * graph_height + 0.5);
-		for(int y = top + 1; y <= bottom; y++)
-		{
-			if(((y + column) & 1) == 0)
-				gui_draw_pixel(pen, left + column, y, uct__mix_color(PALETTE_LCD, widget->color, 0.25));
-		}
+		tops[column] = bottom - (int)(level * graph_height + 0.5);
+		if(tops[column] < highest)
+			highest = tops[column];
+	}
 
-		gui_draw_pixel(pen, left + column, top, widget->color);
+	const uint32_t fill_color = uct__mix_color(PALETTE_LCD, widget->color, 0.25);
+	for(int y = highest + 1; y <= bottom; y++)
+	{
+		int column = 0;
+		while(column < columns)
+		{
+			if(tops[column] >= y)
+			{
+				column++;
+				continue;
+			}
+
+			const int run_start = column;
+			while(column < columns && tops[column] < y)
+				column++;
+
+			gui_draw_checker_hline(pen, left + run_start, y, column - run_start, ((y + run_start) & 1) == 0, fill_color);
+		}
+	}
+
+	for(int column = 0; column < columns;)
+	{
+		const int run_start = column;
+		while(column < columns && tops[column] == tops[run_start])
+			column++;
+
+		gui_draw_hline(pen, left + run_start, tops[run_start], column - run_start, widget->color);
 	}
 }
 
@@ -622,20 +660,23 @@ static void uct__draw_scope(const GuiView* view, const GuiWidget* widget, const 
 		peak = fmaxf(peak, fabsf(view->scope[start + i]));
 	}
 
+	const int columns = inner_width < GRAPH_MAX_COLUMNS ? inner_width : GRAPH_MAX_COLUMNS;
+	int lows[GRAPH_MAX_COLUMNS];
+	int highs[GRAPH_MAX_COLUMNS];
 	int previous_y = middle_y;
 
-	for(int column = 0; column < inner_width; column++)
+	for(int column = 0; column < columns; column++)
 	{
 		const uint32_t index = start + (uint32_t)((uint64_t)column * window / inner_width);
 		const int y = middle_y - (int)(view->scope[index] / peak * amplitude);
 
-		if(column > 0)
-			gui_draw_vline(pen, inner_x + column, y < previous_y ? y : previous_y, abs(y - previous_y) + 1, widget->color);
-		else
-			gui_draw_pixel(pen, inner_x, y, widget->color);
-
+		const int from = column > 0 ? previous_y : y;
+		lows[column] = y < from ? y : from;
+		highs[column] = y < from ? from : y;
 		previous_y = y;
 	}
+
+	gui_draw_column_spans(pen, inner_x, lows, highs, columns, widget->color);
 }
 
 static bool uct__key_is_lit(const GuiView* view, int key)
@@ -694,6 +735,7 @@ static int uct__key_at(int local_x, int local_y)
 static void uct__draw_keyboard(const GuiView* view, const GuiWidget* widget, const GuiPen* pen)
 {
 	char label[VALUE_TEXT_SIZE];
+	gui_draw_fill_rect(pen, 0, 0, KEYBOARD_WHITE_KEYS * WHITE_KEY_WIDTH, widget->height, PALETTE_KEY_WHITE_SHADE);
 
 	for(int white_index = 0; white_index < KEYBOARD_WHITE_KEYS; white_index++)
 	{
@@ -701,9 +743,7 @@ static void uct__draw_keyboard(const GuiView* view, const GuiWidget* widget, con
 		const int x = white_index * WHITE_KEY_WIDTH;
 		const bool lit = uct__key_is_lit(view, key);
 
-		gui_draw_fill_rect(pen, x, 0, WHITE_KEY_WIDTH, widget->height, lit ? widget->color : PALETTE_KEY_WHITE);
-		gui_draw_vline(pen, x + WHITE_KEY_WIDTH - 1, 0, widget->height, PALETTE_KEY_WHITE_SHADE);
-		gui_draw_hline(pen, x, widget->height - 1, WHITE_KEY_WIDTH, PALETTE_KEY_WHITE_SHADE);
+		gui_draw_fill_rect(pen, x, 0, WHITE_KEY_WIDTH - 1, widget->height - 1, lit ? widget->color : PALETTE_KEY_WHITE);
 
 		if(key % KEYS_PER_OCTAVE != 0)
 			continue;
@@ -720,9 +760,8 @@ static void uct__draw_keyboard(const GuiView* view, const GuiWidget* widget, con
 
 		const int x = (white_index + 1) * WHITE_KEY_WIDTH - BLACK_KEY_WIDTH / 2;
 		const bool lit = uct__key_is_lit(view, key);
-
-		gui_draw_fill_rect(pen, x, 0, BLACK_KEY_WIDTH, BLACK_KEY_HEIGHT, lit ? widget->color : PALETTE_KEY_BLACK);
-		gui_draw_rect(pen, x, 0, BLACK_KEY_WIDTH, BLACK_KEY_HEIGHT, PALETTE_BG);
+		gui_draw_fill_rect(pen, x, 0, BLACK_KEY_WIDTH, BLACK_KEY_HEIGHT, PALETTE_BG);
+		gui_draw_fill_rect(pen, x + 2, 1, BLACK_KEY_WIDTH - 3, BLACK_KEY_HEIGHT - 2, lit ? widget->color : PALETTE_KEY_BLACK);
 		gui_draw_vline(pen, x + 1, 0, BLACK_KEY_HEIGHT - 1, lit ? widget->color : PALETTE_PANEL);
 	}
 }
