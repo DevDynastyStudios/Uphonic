@@ -1,12 +1,26 @@
+static bool uph__song_timeline_sing_auto_enabled;
+
 static void uph__song_timeline_toggle_recording(void)
 {
 	uph_state.shared.song_timeline_recording = !uph_state.shared.song_timeline_recording;
+	if (uph_state.shared.song_timeline_recording && uph_state.settings.midi.record_voice && !uph_voice_input_enabled())
+	{
+		uph_voice_input_set_enabled(true);
+		uph__song_timeline_sing_auto_enabled = true;
+	}
 }
 
 void uph_song_timeline_update_record_track(void)
 {
 	Uph_SongTimelineState *state = &uph__song_timeline_state;
 	Uph_SharedState *shared = &uph_state.shared;
+	if (uph__song_timeline_sing_auto_enabled && !shared->song_timeline_recording)
+	{
+		uph__song_timeline_sing_auto_enabled = false;
+		if (uph_voice_input_enabled())
+			uph_voice_input_set_enabled(false);
+	}
+
 	const bool rolling = shared->song_timeline_recording && shared->song_timeline_playing;
 	const bool started = rolling && !state->record_rolling;
 	state->record_rolling = rolling;
@@ -56,6 +70,8 @@ void uph_song_timeline_render_toolbox(void)
 			))
 			{
 				uph_state.shared.song_timeline_playing = !uph_state.shared.song_timeline_playing;
+				if (uph_state.shared.song_timeline_playing)
+					uph_midi_preview_flash_missing_instrument();
 			}
 
 			if (uph_ui_toolbox_button_ex(
@@ -68,15 +84,6 @@ void uph_song_timeline_render_toolbox(void)
 				uph_state.shared.song_timeline_playing = false;
 				uph_audio_engine_seek(0.0);
 			}
-
-			const bool recording = uph_state.shared.song_timeline_recording;
-			if (uph_ui_toolbox_toggle_button_ex(
-				uph_state.icons.mic,
-				leaf_id("uph_song_timeline_record"),
-				recording ? uph_state.colors.record_armed : icon_color,
-				NAUI_CORNER_NONE,
-				recording
-			)) uph__song_timeline_toggle_recording();
 
 			if (uph_ui_toolbox_button_ex(
 				uph_state.icons.reset,
@@ -105,6 +112,17 @@ void uph_song_timeline_render_toolbox(void)
 				state->follow_playhead
 			)) state->follow_playhead = !state->follow_playhead;
 		}
+
+		const bool recording = uph_state.shared.song_timeline_recording;
+		if (uph_ui_toolbox_split_button(
+			uph_state.icons.mic,
+			NULL,
+			0.0f,
+			leaf_id("uph_song_timeline_record"),
+			recording ? uph_state.colors.record_armed : icon_color,
+			recording,
+			uph_ui_record_options_menu(leaf_id("uph_song_timeline_record_menu"))
+		)) uph__song_timeline_toggle_recording();
 		leaf({
 			.size = { .width = LEAF_SIZE_FIT, .height = LEAF_SIZE_FULL },
 			.child_alignment = { .x = LEAF_ALIGN_X_LEFT, .y = LEAF_ALIGN_Y_CENTER },

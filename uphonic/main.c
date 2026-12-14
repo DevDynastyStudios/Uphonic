@@ -170,13 +170,13 @@ static void uph__route_monitored_note_event(Uph_Track* track, uint8_t note, uint
 // Live input lock for cmidi thread and the sing to note worker
 static volatile ma_spinlock uph__midi_input_lock;
  
-void uph_midi_dispatch_note(bool note_on, uint8_t note, uint8_t velocity, float time)
+void uph_midi_dispatch_note(bool note_on, uint8_t note, uint8_t velocity, float time, bool from_voice)
 {
 	Uph_MidiEditorState *state = &uph__midi_editor_state;
 	ma_spinlock_lock(&uph__midi_input_lock);
  
 	uph_piano_set_external_key(&state->piano, note, note_on);
-	uph_midi_recorder_input_at(time, note_on, note, velocity);
+	uph_midi_recorder_input_at(time, note_on, note, velocity, from_voice);
  
 	const Uph_Track *voice = uph_midi_preview_voice();
 	if (!note_on || velocity == 0)
@@ -228,7 +228,7 @@ void uph_midi_on_input(const cmidi_event_t* event, void* userdata)
 	}
  
 	if (event->type == CMIDI_NOTE_ON || event->type == CMIDI_NOTE_OFF)
-		uph_midi_dispatch_note(event->type == CMIDI_NOTE_ON, event->note, event->velocity, naui_time());
+		uph_midi_dispatch_note(event->type == CMIDI_NOTE_ON, event->note, event->velocity, naui_time(), false);
 }
  
 void naui_app_start(void)

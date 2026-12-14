@@ -216,6 +216,7 @@ void uph_settings_set_defaults(void)
 	settings->general.confirm_on_delete = true;
 	settings->general.copy_resources = false;
 	settings->general.animations = true;
+	settings->general.flash_hints = true;
 
 	settings->audio.output_device = (Uph_AudioIODevice){ 0 };
 	settings->audio.input_device = (Uph_AudioIODevice){ 0 };
@@ -239,6 +240,8 @@ void uph_settings_set_defaults(void)
 	settings->ui.show_tooltips = true;
 
 	settings->midi.record_quantize = false;
+	settings->midi.record_controller = true;
+	settings->midi.record_voice = true;
 	settings->midi.sustain_extends_notes = false;
 	settings->midi.record_quantize_grid = UPH_SNAP_SIXTEENTH;
 	settings->midi.count_in_bars = 0;
@@ -1050,6 +1053,8 @@ static void uph_settings_page_general(Uph_SettingsState *data)
 	if (uph_settings_checkbox_row(NAUI_TR("settings.general.animations"), &general->animations, leaf_id("uph_settings_animations")))
 		naui_app_set_animations_enabled(general->animations);
 
+	uph_settings_checkbox_row(NAUI_TR("settings.general.flash_hints"), &general->flash_hints, leaf_id("uph_settings_flash_hints"));
+
 	uph_settings_section(NAUI_TR("settings.general.behavior"), false, NULL, UPH_SETTINGS_NO_ID);
 
 	UPH_SETTINGS_ROW(NAUI_TR("settings.general.autosave"), UPH_SETTINGS_NO_ID)
@@ -1514,6 +1519,8 @@ static void uph_settings_page_midi(Uph_SettingsState *data)
 
 	uph_settings_section(NAUI_TR("settings.midi.recording"), false, NULL, UPH_SETTINGS_NO_ID);
 
+	uph_settings_checkbox_row(NAUI_TR("settings.midi.record_controller"), &midi->record_controller, leaf_id("uph_settings_record_controller"));
+	uph_settings_checkbox_row(NAUI_TR("settings.midi.record_voice"), &midi->record_voice, leaf_id("uph_settings_record_voice"));
 	uph_settings_checkbox_row(NAUI_TR("settings.midi.record_quantize"), &midi->record_quantize, leaf_id("uph_settings_record_quantize"));
 	uph_settings_checkbox_row(NAUI_TR("settings.midi.sustain_extends_notes"), &midi->sustain_extends_notes, leaf_id("uph_settings_sustain_extends_notes"));
 

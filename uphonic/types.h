@@ -26,6 +26,7 @@ typedef struct Uph_GeneralSettings
 	bool confirm_on_delete;
 	bool copy_resources;
 	bool animations;
+	bool flash_hints;
 }
 Uph_GeneralSettings;
 
@@ -80,6 +81,8 @@ typedef struct Uph_MIDISettings
 	bool record_over_dub;
 	bool record_quantize;
 	bool sustain_extends_notes;
+	bool record_controller;
+	bool record_voice;
 
 	float voice_gate_db;
 	int32_t voice_latency_ms;

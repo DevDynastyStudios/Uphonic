@@ -169,7 +169,11 @@ static void uph_song_timeline_on_update(void)
 	uph_song_timeline_update_erase();
 
 	if (naui_panel_focused() == uph_state.panels.song_timeline && naui_keybind_pressed(uph_state.settings.keybinds.play_pause) && !state->disable_space_to_play)
+	{
 		uph_state.shared.song_timeline_playing = !uph_state.shared.song_timeline_playing;
+		if (uph_state.shared.song_timeline_playing)
+			uph_midi_preview_flash_missing_instrument();
+	}
 	
 	uph_song_timeline_update_minimap();
 	uph_song_timeline_update_input();

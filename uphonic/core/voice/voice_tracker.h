@@ -1,8 +1,3 @@
-#pragma once
-
-#include <stdint.h>
-#include <stdbool.h>
-
 #define UPH_VOICE_MAX_CHORD_KEYS 6
 #ifndef UPH_VOICE_RETRIGGER_DB
 #define UPH_VOICE_RETRIGGER_DB	3.0f

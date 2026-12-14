@@ -262,11 +262,14 @@ void uph_midi_editor_toggle_playback(void)
 	if (uph_state.shared.selected_resource.type != UPH_RESOURCE_PATTERN || !uph_note_pattern(uph_state.shared.selected_resource.index))
 		return;
 
+	uph_midi_preview_flash_missing_voice();
 	uph_state.shared.song_timeline_playing = false;
 	uph_sample_preview_pause();
 	state->playing_pattern = uph_state.shared.selected_resource.index;
 	uph_midi_preview_play(state->playing_pattern);
 }
+
+static bool uph__midi_editor_sing_auto_enabled;
 
 void uph_midi_editor_toggle_recording(void)
 {
@@ -276,8 +279,15 @@ void uph_midi_editor_toggle_recording(void)
 		return;
 	}
 
-	if (uph_state.shared.selected_resource.type == UPH_RESOURCE_PATTERN && uph_note_pattern(uph_state.shared.selected_resource.index))
-		uph_midi_recorder_set_pattern_armed(true);
+	if (uph_state.shared.selected_resource.type != UPH_RESOURCE_PATTERN || !uph_note_pattern(uph_state.shared.selected_resource.index))
+		return;
+
+	uph_midi_recorder_set_pattern_armed(true);
+	if (uph_state.settings.midi.record_voice && !uph_voice_input_enabled())
+	{
+		uph_voice_input_set_enabled(true);
+		uph__midi_editor_sing_auto_enabled = true;
+	}
 }
 
 static void uph__midi_editor_update_recording(Uph_MidiEditorState *editor)
@@ -286,6 +296,13 @@ static void uph__midi_editor_update_recording(Uph_MidiEditorState *editor)
 	if (editor->record_was_playing && !playing)
 		uph_midi_recorder_set_pattern_armed(false);
 	editor->record_was_playing = playing;
+
+	if (uph__midi_editor_sing_auto_enabled && !uph_midi_recorder_pattern_armed())
+	{
+		uph__midi_editor_sing_auto_enabled = false;
+		if (uph_voice_input_enabled())
+			uph_voice_input_set_enabled(false);
+	}
 }
 
 static void uph__midi_editor_update_playback(Uph_MidiEditorState *editor)

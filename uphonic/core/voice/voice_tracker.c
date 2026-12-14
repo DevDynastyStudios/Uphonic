@@ -1,8 +1,3 @@
-#include <math.h>
-#include <stdlib.h>
-#include <string.h>
-#include "voice_tracker.h"
-
 #define UPH_VOICE_FMIN			65.0f
 #define UPH_VOICE_FMAX			1100.0f
 #define UPH_VOICE_TARGET_RATE	16000.0f

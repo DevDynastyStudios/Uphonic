@@ -1,9 +1,3 @@
-#include <math.h>
-#include <stdlib.h>
-#include <string.h>
-#include "audio_to_midi.h"
-#include "voice_poly.h"
-
 #define UPH_A2M_CHUNK				4096
 #define UPH_A2M_TAIL_S				0.5
 #define UPH_A2M_MIN_NOTE_S			0.03

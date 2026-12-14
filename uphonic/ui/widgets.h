@@ -49,6 +49,20 @@ bool uph_ui_textfield(
 	const char *placeholder
 );
 
+void uph_ui_flash(
+	Leaf_ID id
+);
+
+void uph_ui_flash_many(
+	const Leaf_ID *ids,
+	uint32_t count
+);
+
+void uph_ui_flash_overlay(
+	Leaf_ID id,
+	Leaf_Rounding rounding
+);
+
 void uph_ui_spinner_custom_draw(
 	Leaf_BoundingBox box,
 	void *user_data

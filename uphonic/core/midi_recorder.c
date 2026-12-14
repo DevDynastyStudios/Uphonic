@@ -119,12 +119,15 @@ void uph_midi_recorder_set_pattern_armed(bool armed)
 	atomic_store_explicit(&uph__midi_recorder_state.pattern_take.armed, armed, memory_order_relaxed);
 }
 
-static bool uph_midi_record_accepts_input(void)
+static bool uph_midi_record_accepts_input(bool from_voice)
 {
+	if (!(from_voice ? uph_state.settings.midi.record_voice : uph_state.settings.midi.record_controller))
+		return false;
+
 	return uph_state.shared.song_timeline_playing || (uph_midi_recorder_pattern_armed() && uph_midi_preview_playing());
 }
 
-void uph_midi_recorder_input_at(float time, bool note_on, uint8_t key, uint8_t velocity)
+void uph_midi_recorder_input_at(float time, bool note_on, uint8_t key, uint8_t velocity, bool from_voice)
 {
 	Uph_MidiRecorderState *state = &uph__midi_recorder_state;
 	if (key > 127)
@@ -135,7 +138,7 @@ void uph_midi_recorder_input_at(float time, bool note_on, uint8_t key, uint8_t v
 
 	atomic_store_explicit(&state->live_held_keys[key], note_on, memory_order_relaxed);
 
-	if (!uph_midi_record_accepts_input())
+	if (!uph_midi_record_accepts_input(from_voice))
 		return;
 
 	uph_midi_record_ring_push((Uph_MidiRecordEvent){
@@ -148,7 +151,7 @@ void uph_midi_recorder_input_at(float time, bool note_on, uint8_t key, uint8_t v
 
 void uph_midi_recorder_input(bool note_on, uint8_t key, uint8_t velocity)
 {
-	uph_midi_recorder_input_at(naui_time(), note_on, key, velocity);
+	uph_midi_recorder_input_at(naui_time(), note_on, key, velocity, false);
 }
 
 void uph_midi_recorder_retune_at(float time, uint8_t from_key, uint8_t to_key, uint8_t velocity)
@@ -160,7 +163,7 @@ void uph_midi_recorder_retune_at(float time, uint8_t from_key, uint8_t to_key, u
 	atomic_store_explicit(&state->live_held_keys[from_key], false, memory_order_relaxed);
 	atomic_store_explicit(&state->live_held_keys[to_key], true, memory_order_relaxed);
 
-	if (!uph_midi_record_accepts_input())
+	if (!uph_midi_record_accepts_input(true))
 		return;
 
 	uph_midi_record_ring_push((Uph_MidiRecordEvent){
@@ -204,7 +207,7 @@ void uph_midi_recorder_pedal_input(uint8_t cc, uint8_t value)
 	value &= 0x7F;
 	atomic_store_explicit(&state->live_pedals[type], value, memory_order_relaxed);
 
-	if (!uph_midi_record_accepts_input())
+	if (!uph_midi_record_accepts_input(false))
 		return;
 
 	uph_midi_record_ring_push((Uph_MidiRecordEvent){

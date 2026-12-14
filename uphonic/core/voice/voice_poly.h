@@ -1,9 +1,3 @@
-#pragma once
-
-#include <stdint.h>
-#include <stdbool.h>
-#include "voice_tracker.h"
-
 #define UPH_POLY_N			2048
 #define UPH_POLY_NS			512
 #define UPH_POLY_HOP_S		128
@@ -115,4 +109,11 @@ void uph_poly_tracker_release_all(
 	Uph_PolyTracker *tracker,
 	Uph_VoiceEventFn emit,
 	void *user
+);
+
+bool uph_chord_name(
+	const uint8_t *keys,
+	uint32_t count,
+	char *out,
+	size_t out_size
 );

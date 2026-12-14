@@ -77,7 +77,7 @@ static void uph__voice_input_emit(void *user, const Uph_VoiceEvent *event)
 	if (event->retune)
 		uph_midi_dispatch_retune(event->from_key, event->key, event->velocity, time);
 	else
-		uph_midi_dispatch_note(event->note_on, event->key, event->velocity, time);
+		uph_midi_dispatch_note(event->note_on, event->key, event->velocity, time, true);
 }
 
 static void uph__voice_input_read_anchor(Uph_VoiceInputState *state, double *frames, float *time)

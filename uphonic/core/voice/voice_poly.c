@@ -1,8 +1,3 @@
-#include <math.h>
-#include <stdlib.h>
-#include <string.h>
-#include "voice_poly.h"
-
 #define UPH_POLY_NU				0.33f
 #define UPH_POLY_ALPHA			52.0f
 #define UPH_POLY_BETA			320.0f
@@ -800,4 +795,135 @@ void uph_poly_tracker_release_all(Uph_PolyTracker *t, Uph_VoiceEventFn emit, voi
 		k->new_bits = 0;
 	}
 	t->readout_count = 0;
+}
+
+typedef struct
+{
+	uint16_t intervals;
+	uint16_t optional;
+	const char *suffix;
+}
+Uph_ChordTemplate;
+
+#define UPH_CHORD_BIT(n) (uint16_t)(1u << (n))
+#define UPH_CHORD_FIFTH UPH_CHORD_BIT(7)
+
+static const char *const uph__chord_pitch_names[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+
+static const Uph_ChordTemplate uph__chord_templates[] = {
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(4) | UPH_CHORD_BIT(7), 0, "" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(3) | UPH_CHORD_BIT(7), 0, "m" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(7), 0, "5" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(3) | UPH_CHORD_BIT(6), 0, "dim" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(4) | UPH_CHORD_BIT(8), 0, "aug" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(2) | UPH_CHORD_BIT(7), 0, "sus2" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(5) | UPH_CHORD_BIT(7), 0, "sus4" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(4) | UPH_CHORD_BIT(7) | UPH_CHORD_BIT(10), UPH_CHORD_FIFTH, "7" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(4) | UPH_CHORD_BIT(7) | UPH_CHORD_BIT(11), UPH_CHORD_FIFTH, "maj7" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(3) | UPH_CHORD_BIT(7) | UPH_CHORD_BIT(10), UPH_CHORD_FIFTH, "m7" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(3) | UPH_CHORD_BIT(7) | UPH_CHORD_BIT(11), UPH_CHORD_FIFTH, "mMaj7" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(4) | UPH_CHORD_BIT(7) | UPH_CHORD_BIT(9), 0, "6" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(3) | UPH_CHORD_BIT(7) | UPH_CHORD_BIT(9), 0, "m6" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(3) | UPH_CHORD_BIT(6) | UPH_CHORD_BIT(10), 0, "m7b5" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(3) | UPH_CHORD_BIT(6) | UPH_CHORD_BIT(9), 0, "dim7" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(5) | UPH_CHORD_BIT(7) | UPH_CHORD_BIT(10), UPH_CHORD_FIFTH, "7sus4" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(4) | UPH_CHORD_BIT(8) | UPH_CHORD_BIT(10), 0, "aug7" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(2) | UPH_CHORD_BIT(4) | UPH_CHORD_BIT(7), UPH_CHORD_FIFTH, "add9" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(2) | UPH_CHORD_BIT(3) | UPH_CHORD_BIT(7), UPH_CHORD_FIFTH, "madd9" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(4) | UPH_CHORD_BIT(5) | UPH_CHORD_BIT(7), 0, "add11" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(2) | UPH_CHORD_BIT(4) | UPH_CHORD_BIT(7) | UPH_CHORD_BIT(10), UPH_CHORD_FIFTH, "9" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(2) | UPH_CHORD_BIT(4) | UPH_CHORD_BIT(7) | UPH_CHORD_BIT(11), UPH_CHORD_FIFTH, "maj9" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(2) | UPH_CHORD_BIT(3) | UPH_CHORD_BIT(7) | UPH_CHORD_BIT(10), UPH_CHORD_FIFTH, "m9" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(2) | UPH_CHORD_BIT(4) | UPH_CHORD_BIT(7) | UPH_CHORD_BIT(9), UPH_CHORD_FIFTH, "6/9" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(1) | UPH_CHORD_BIT(4) | UPH_CHORD_BIT(7) | UPH_CHORD_BIT(10), UPH_CHORD_FIFTH, "7b9" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(3) | UPH_CHORD_BIT(4) | UPH_CHORD_BIT(7) | UPH_CHORD_BIT(10), UPH_CHORD_FIFTH, "7#9" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(2) | UPH_CHORD_BIT(3) | UPH_CHORD_BIT(5) | UPH_CHORD_BIT(7) | UPH_CHORD_BIT(10), UPH_CHORD_FIFTH | UPH_CHORD_BIT(2), "m11" },
+	{ UPH_CHORD_BIT(0) | UPH_CHORD_BIT(2) | UPH_CHORD_BIT(4) | UPH_CHORD_BIT(7) | UPH_CHORD_BIT(9) | UPH_CHORD_BIT(10), UPH_CHORD_FIFTH | UPH_CHORD_BIT(2), "13" },
+};
+
+static uint16_t uph__chord_rotate(uint16_t mask, uint32_t root)
+{
+	uint16_t rotated = 0;
+	for (uint32_t pc = 0; pc < 12; pc++)
+	{
+		if (mask & (1u << pc))
+			rotated |= (uint16_t)(1u << ((pc + 12 - root) % 12));
+	}
+	return rotated;
+}
+
+static bool uph__chord_matches(uint16_t intervals, const Uph_ChordTemplate *chord, uint32_t *missing)
+{
+	if ((intervals & ~chord->intervals) || !(intervals & 1u))
+		return false;
+
+	const uint16_t absent = chord->intervals & ~intervals;
+	if (absent & ~chord->optional)
+		return false;
+
+	*missing = 0;
+	for (uint16_t bits = absent; bits; bits &= (uint16_t)(bits - 1))
+		(*missing)++;
+	return true;
+}
+
+bool uph_chord_name(const uint8_t *keys, uint32_t count, char *out, size_t out_size)
+{
+	if (!keys || count == 0 || !out || out_size == 0)
+		return false;
+
+	uint8_t bass = keys[0];
+	uint16_t mask = 0;
+	for (uint32_t i = 0; i < count; i++)
+	{
+		if (keys[i] < bass)
+			bass = keys[i];
+		mask |= (uint16_t)(1u << (keys[i] % 12));
+	}
+
+	const uint32_t bass_pc = bass % 12;
+	if (mask == (1u << bass_pc))
+	{
+		snprintf(out, out_size, "%s%d", uph__chord_pitch_names[bass_pc], bass / 12 - 1);
+		return true;
+	}
+
+	int32_t best_score = INT32_MIN;
+	uint32_t best_root = 0;
+	const Uph_ChordTemplate *best = NULL;
+	const uint32_t template_count = (uint32_t)(sizeof(uph__chord_templates) / sizeof(uph__chord_templates[0]));
+
+	for (uint32_t root = 0; root < 12; root++)
+	{
+		if (!(mask & (1u << root)))
+			continue;
+
+		const uint16_t intervals = uph__chord_rotate(mask, root);
+		for (uint32_t t = 0; t < template_count; t++)
+		{
+			uint32_t missing = 0;
+			if (!uph__chord_matches(intervals, &uph__chord_templates[t], &missing))
+				continue;
+
+			const int32_t score = (root == bass_pc ? 100 : 0) - (int32_t)missing * 30 - (int32_t)t;
+			if (score > best_score)
+			{
+				best_score = score;
+				best_root = root;
+				best = &uph__chord_templates[t];
+			}
+		}
+	}
+
+	if (!best)
+	{
+		snprintf(out, out_size, "%s?", uph__chord_pitch_names[bass_pc]);
+		return false;
+	}
+
+	if (best_root == bass_pc)
+		snprintf(out, out_size, "%s%s", uph__chord_pitch_names[best_root], best->suffix);
+	else
+		snprintf(out, out_size, "%s%s/%s", uph__chord_pitch_names[best_root], best->suffix, uph__chord_pitch_names[bass_pc]);
+	return true;
 }

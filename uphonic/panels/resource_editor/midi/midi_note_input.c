@@ -619,6 +619,7 @@ static void uph__note_input_update_draw(Uph_MidiEditorState *editor, Leaf_Boundi
 		.selected = true
 	};
 
+	uph_midi_preview_flash_missing_voice();
 	uph_note_select_all(pattern, false);
 	naui_list_free(input->drag.group_notes);
 	input->drag.group_notes = NULL;

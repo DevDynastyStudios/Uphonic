@@ -7,7 +7,8 @@ void uph_midi_dispatch_note(
 	bool note_on,
 	uint8_t note,
 	uint8_t velocity,
-	float time
+	float time,
+	bool from_voice
 );
 
 void uph_midi_dispatch_retune(

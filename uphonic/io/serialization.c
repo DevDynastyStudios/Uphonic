@@ -695,6 +695,7 @@ static void uph_io_save_editor_settings_general(Naui_Json* json, Naui_JsonValue*
 	naui_json_set_bool(json, object, "confirm_on_delete", general->confirm_on_delete);
 	naui_json_set_bool(json, object, "copy_resources", general->copy_resources);
 	naui_json_set_bool(json, object, "animations", general->animations);
+	naui_json_set_bool(json, object, "flash_hints", general->flash_hints);
 }
 
 static void uph_io_save_editor_settings_audio(Naui_Json* json, Naui_JsonValue* object, const Uph_AudioSettings* audio)
@@ -737,6 +738,8 @@ static void uph_io_save_editor_settings_midi(Naui_Json* json, Naui_JsonValue* ob
 	naui_json_set_string(json, object, "output_device", midi->output_device.data);
 	naui_json_set_bool(json, object, "record_quantize", midi->record_quantize);
 	naui_json_set_bool(json, object, "sustain_extends_notes", midi->sustain_extends_notes);
+	naui_json_set_bool(json, object, "record_controller", midi->record_controller);
+	naui_json_set_bool(json, object, "record_voice", midi->record_voice);
 	naui_json_set_int(json, object, "record_quantize_grid", (int)midi->record_quantize_grid);
 	naui_json_set_int(json, object, "count_in_bars", (int)midi->count_in_bars);
 	naui_json_set_int(json, object, "grid_division", (int)midi->grid_division);
@@ -1637,6 +1640,7 @@ static void uph_io_load_editor_settings_general(Uph_GeneralSettings* general, co
 	uph_io_read_bool(object, "confirm_on_delete", &general->confirm_on_delete);
 	uph_io_read_bool(object, "copy_resources", &general->copy_resources);
 	uph_io_read_bool(object, "animations", &general->animations);
+	uph_io_read_bool(object, "flash_hints", &general->flash_hints);
 }
 
 static void uph_io_load_editor_settings_audio(Uph_AudioSettings* audio, const Naui_JsonValue* object)
@@ -1675,6 +1679,8 @@ static void uph_io_load_editor_settings_midi(Uph_MIDISettings* midi, const Naui_
 	uph_io_read_string(object, "output_device", &midi->output_device);
 	uph_io_read_bool(object, "record_quantize", &midi->record_quantize);
 	uph_io_read_bool(object, "sustain_extends_notes", &midi->sustain_extends_notes);
+	uph_io_read_bool(object, "record_controller", &midi->record_controller);
+	uph_io_read_bool(object, "record_voice", &midi->record_voice);
 	uph_io_read_uint32(object, "record_quantize_grid", &midi->record_quantize_grid);
 	uph_io_read_uint32(object, "count_in_bars", &midi->count_in_bars);
 	uph_io_read_uint32(object, "grid_division", &midi->grid_division);
