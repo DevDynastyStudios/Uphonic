@@ -831,7 +831,8 @@ static inline void mgapp_input_process_key(mg_key key, bool pressed)
     {
         mgapp_state.input.clear.keyboard.keys_pressed_repeat[key] = true;
 
-        if (!mgapp_state.input.clear.keyboard.keys_released[key])
+        if (!mgapp_state.input.keyboard.keys[key] &&
+            !mgapp_state.input.clear.keyboard.keys_released[key])
             mgapp_state.input.clear.keyboard.keys_pressed[key] = true;
     }
 
